@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cn.qingyu.categorycheck" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:label="青屿分类测试" android:testOnly="true" android:allowBackup="false"/>
+    <instrumentation android:name="cn.qingyu.ledger.CheckCategory" android:targetPackage="cn.qingyu.ledger"/>
+</manifest>

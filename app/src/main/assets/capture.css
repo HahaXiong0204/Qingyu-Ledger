@@ -1,0 +1,17 @@
+.bill-intro{background:#e7f6f0;border-radius:16px;padding:15px 16px;color:#225d50}
+.bill-intro p{margin-top:6px;font-size:13px;line-height:1.7}
+.pick-file{position:relative;overflow:hidden;cursor:pointer}
+.pick-file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.review-tabs{padding:12px 0 0}
+.review-controls{margin-bottom:10px;gap:8px}
+.review-controls .chip{flex-shrink:0}
+.bill-check{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:12px 3px;cursor:pointer}
+.bill-check input{accent-color:var(--green);height:20px;width:20px;flex:none}
+.bill-check b{font-size:14px;margin-right:8px}
+.bill-check small.ell{display:block;margin-top:3px}
+.possible{background:#fff5dc;color:#846121;font-size:12px;padding:6px 8px;border-radius:8px;margin-top:7px;overflow-wrap:anywhere}
+.review-footer{position:sticky;bottom:-21px;padding:10px 0 19px;background:white;border-top:1px solid var(--line)}
+.review-footer .actions{margin-top:10px}
+#sheet.review button:disabled{opacity:.4}
+#diagnosticRows .row{padding:12px 4px}
+.offline-help{line-height:1.7;font-size:14px;color:#4e6862}
