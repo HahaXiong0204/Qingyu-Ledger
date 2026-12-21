@@ -17,7 +17,7 @@ $pkg = 'cn.qingyu.ledger'
 if (Test-Path "$work\classes") { Get-ChildItem "$work\classes" -Recurse -Filter '*.class' -File | Remove-Item }
 New-Item -ItemType Directory -Force -Path "$work\classes","$work\dex","$work\gen","dist",".signing" | Out-Null
 $manifest=Get-Content "$src\AndroidManifest.xml" -Raw -Encoding utf8
-$manifest=$manifest.Replace('<manifest ', '<manifest package="cn.qingyu.ledger" android:versionName="1.4.2" android:versionCode="7" ')
+$manifest=$manifest.Replace('<manifest ', '<manifest package="cn.qingyu.ledger" android:versionName="1.6.0" android:versionCode="10" ')
 [IO.File]::WriteAllText("$PSScriptRoot\$work\AndroidManifest.xml",$manifest,[Text.UTF8Encoding]::new($false))
 Invoke-BuildStep "$bt\aapt2.exe" @('compile','--dir',"$src\res",'-o',"$work\res.zip")
 Invoke-BuildStep "$bt\aapt2.exe" @('link','-o',"$work\raw.apk",'-I',$android,'--manifest',"$work\AndroidManifest.xml",'--min-sdk-version','26','--target-sdk-version','35','--java',"$work\gen",'-A',"$src\assets","$work\res.zip")
@@ -49,7 +49,7 @@ if (!(Test-Path $store)) {
     [IO.File]::WriteAllText("$PSScriptRoot\$pass",[guid]::NewGuid().ToString('N'),[Text.Encoding]::ASCII)
     Invoke-BuildStep keytool @('-genkeypair','-keystore',$store,'-storetype','PKCS12','-storepass:file',$pass,'-alias','qingyu','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Qingyu Local')
 }
-$apk='dist\Qingyu-1.4.2.apk'
+$apk='dist\Qingyu-1.6.0.apk'
 Invoke-BuildStep java @('-jar',"$bt\lib\apksigner.jar",'sign','--ks',$store,'--ks-pass',"file:$pass",'--out',$apk,"$work\aligned.apk")
 Invoke-BuildStep java @('-jar',"$bt\lib\apksigner.jar",'verify','--verbose',$apk)
 $digest = Get-FileHash -LiteralPath $apk -Algorithm SHA256

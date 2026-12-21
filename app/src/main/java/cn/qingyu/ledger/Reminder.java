@@ -15,6 +15,7 @@ import android.widget.*;
 import android.service.notification.StatusBarNotification;
 import org.json.JSONObject;
 import java.util.Locale;
+import java.util.Set;
 
 /** An entry is already persisted before a reminder is considered. Called on the main thread. */
 final class Reminder {
@@ -144,8 +145,23 @@ final class Reminder {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             if (nm == null) return;
             if (id > 0) nm.cancel((int)id);
-            else nm.cancelAll();
+            else for (StatusBarNotification n : nm.getActiveNotifications()) {
+                if (CHANNEL.equals(n.getNotification().getChannelId())) nm.cancel(n.getId());
+            }
         } catch (RuntimeException ignored) {}
+    }
+    static void clearConfirmed(Context c,Set<Long> ids) {
+        long pending = Capture.prefs(c).getLong("reviewOnReturn",0);
+        if (ids.contains(pending)) acknowledged(c,pending);
+        if (ids.contains(showing)) hide();
+        try {
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            for (StatusBarNotification n : nm.getActiveNotifications()) {
+                if (CHANNEL.equals(n.getNotification().getChannelId()) && ids.contains((long)n.getId()))
+                    nm.cancel(n.getId());
+            }
+        } catch (RuntimeException | LinkageError ignored) {}
     }
     static void reconcile(Context c) {
         if (showing > 0 && resolved(c,showing)) hide();

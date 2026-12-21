@@ -47,6 +47,39 @@ async function run(endpoint){
    throw Error('timeout: '+expr+' / '+await evalPage('document.body?.innerText.slice(-200)'));
  }
  const click=name=>evalPage('document.querySelector(\'[data-action="'+name+'"]\').click()');
+ async function touchGesture(x,y,dx,dy){
+   const touch=(type,touchPoints)=>send('Input.dispatchTouchEvent',{type,touchPoints});
+   await touch('touchStart',[{x,y}]);
+   for(const step of [0.2,0.5,0.8,1]){
+     await delay(35);
+     await touch('touchMove',[{x:x+step*dx,y:y+step*dy}]);
+   }
+   await touch('touchEnd',[]);
+ }
+ async function openSwipe(id,dx,dy){
+   const selector=`#page .entry[data-arg="${id}"]`;
+   const [x,y]=await evalPage(`(() => {
+     const entry=document.querySelector(${JSON.stringify(selector)});
+     entry.scrollIntoView({block:"center"});
+     const rect=entry.getBoundingClientRect();
+     return [rect.left+rect.width*0.7, rect.top+rect.height/2];
+   })()`);
+   await touchGesture(x,y,dx,dy);
+ }
+ async function tapSwipeDelete(id){
+   const selector=`#page .swipe-open [data-action=swipeDelete][data-arg="${id}"]`;
+   await wait(`!!document.querySelector(${JSON.stringify(selector)})`);
+   await delay(200);
+   const [x,y]=await evalPage(`(() => {
+     const rect=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+     return [rect.left+rect.width/2, rect.top+rect.height/2];
+   })()`);
+   assert.equal(await evalPage(`document.elementFromPoint(${x},${y})?.dataset.action`),'swipeDelete');
+   await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+   await delay(65);
+   await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   await wait('!!document.querySelector("#sheet [data-action=remove]")');
+ }
  async function upload(){
    // The home shortcut only appears when the ledger is empty.
    if(!await evalPage('!!document.querySelector("[data-action=import]")')){
@@ -93,8 +126,136 @@ async function run(endpoint){
    await evalPage('Ledger.save(JSON.stringify({type:"expense",cents:600,time:Date.now(),merchant:"禾",channel:"微信支付"}));appRefresh();pendingSheet()');
    assert.equal(await evalPage('document.querySelector("#sheet .entry .tag").textContent'),'待确认');
    assert.match(await evalPage('document.querySelector("#sheet .entry small").textContent'),/微信支付 · 禾$/);
+   const [first,second,income,unselected]=await evalPage(`["expense","expense","income","expense"].map((type,index)=>
+     Ledger.save(JSON.stringify({type,cents:1500+index,time:Date.now(),channel:"银行卡",merchant:"测试商户"+index,note:"测试备注"+index})))`);
+   await evalPage('appRefresh()');
+   const beforeBatch=JSON.parse(await evalPage('Ledger.rows()'));
+   await click('startPendingBatch');
+   await click('pendingToggleAll');
+   assert.equal(await evalPage('$("pendingChoices").querySelectorAll("input:checked").length'),4);
+   await click('pendingToggleAll');
+   assert.equal(await evalPage('$("pickPendingCategory").disabled'),true);
+   for(const id of [first,second]){
+     await evalPage(`document.querySelector('#pendingChoices input[value="${id}"]').click()`);
+   }
+   await click('pickPendingCategory');
+   assert.equal(await evalPage('document.querySelector("[data-action=confirmPendingBatch]").disabled'),true);
+   await evalPage(`[...document.querySelectorAll("[data-action=setPendingCategory]")].find(b=>b.dataset.arg==="交通").click()`);
+   await click('confirmPendingBatch');
+   const afterBatch=JSON.parse(await evalPage('Ledger.rows()'));
+   assert.deepEqual(afterBatch,beforeBatch.map(row=>[first,second].includes(row.id)?{...row,category:'交通'}:row));
+   assert.ok(afterBatch.some(row=>row.id===income&&row.category===''));
+   assert.ok(afterBatch.some(row=>row.id===unselected&&row.category===''));
+
+   await evalPage('closeSheet();setPage("home");month=monthText(Date.now());render()');
+   await send('Emulation.setDeviceMetricsOverride',{width:390,height:780,deviceScaleFactor:1,mobile:true});
+   await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+   await delay(250);
+   await openSwipe(second,0,100);
+   await delay(350);
+   assert.equal(await evalPage('document.querySelector(".swipe-open")===null && $("layer").hidden'),true);
+   await openSwipe(first,-110,2);
+   await openSwipe(second,-108,2);
+   assert.equal(await evalPage('document.querySelectorAll(".swipe-open").length'),1);
+   await tapSwipeDelete(second);
+   await evalPage('document.querySelector("#sheet .secondary").click()');
+   assert.deepEqual(JSON.parse(await evalPage('Ledger.rows()')),afterBatch);
+   await delay(180);
+   await openSwipe(second,-108,2);
+   await tapSwipeDelete(second);
+   await click('remove');
+   assert.deepEqual(JSON.parse(await evalPage('Ledger.rows()')),afterBatch.filter(row=>row.id!==second));
+
+   await evalPage('month="2023-02";filter="income";appRefresh(0,false,"new")');
+   assert.deepEqual(await evalPage('[modal,draft.type,$("date").value===dateText(Date.now())]'),['edit','expense',true]);
+   await evalPage('$("amount").value="49.99";$("merchant").value="示例";$("note").value="保留";$("channel").value="银行卡"');
+   await click('addCategory');
+   await evalPage('appBack()');
+   assert.equal(await evalPage('$("amount").value'),"49.99");
+   await click('addCategory');
+   const submitName=async label=>{
+     await evalPage(`$("customName").value=${JSON.stringify(label)}`);await click('saveCategory');
+   };
+   for(const value of ['  ','待确认',' 餐饮 ','1234567890123']){
+     await submitName(value);
+     assert.equal(await evalPage('$("categoryHint").classList.contains("red")'),true);
+   }
+   await evalPage('document.querySelector("[data-arg=paw]").click()');
+   await submitName('  宠物  ');
+   assert.deepEqual(await evalPage('[draft.category,$("amount").value,$("merchant").value,$("note").value,$("channel").value]'),
+      ['宠物','49.99','示例','保留','银行卡']);
+   await evalPage('appRefresh(0,false,"home")');
+   assert.equal(await evalPage('modal'),"edit");
+   await click('save');
+   await evalPage('window.__preReload=true');
+   await send('Page.reload',{ignoreCache:true});
+   await delay(400);await wait('!window.__preReload && '+ready);
+   assert.deepEqual(await evalPage('cfg.customCategories'),[{type:'expense',name:'宠物',icon:'paw'}]);
+   assert.equal(await evalPage('categoryNames("income").includes("宠物")'),false);
+   assert.equal(await evalPage('document.querySelector("#page .entry b").textContent'),'宠物');
+   await evalPage('appRefresh(0,false,"pending")');
+   await click('startPendingBatch');await click('pendingToggleAll');await click('pickPendingCategory');
+   assert.equal(await evalPage('!!document.querySelector("[data-action=setPendingCategory][data-arg=宠物]")'),true);
+   await click('addCategory');await submitName('零食&咖啡');
+   assert.equal(await evalPage('pendingCategory'),'零食&咖啡');
+   await click('confirmPendingBatch');
+   assert.ok(await evalPage('rows.some(r=>r.category==="零食&咖啡")'));
+   await evalPage('closeSheet();setPage("stats");navigateReport("month",Date.now())');
+   assert.ok(await evalPage('ranking("expense").some(([name,v])=>name==="宠物"&&v===4999)'));
+   await evalPage('setPage("mine")');await click('manageCategories');
+   for(const type of ['income','transfer']){
+     await evalPage(`document.querySelector('[data-action=categoryGroup][data-arg="${type}"]').click()`);
+     await click('addCategory');await submitName('<b>测试</b>');
+     assert.ok(await evalPage('$("sheet").textContent.includes("<b>测试</b>")'));
+   }
+   await evalPage('document.querySelector("[data-action=categoryGroup][data-arg=expense]").click()');
+   const beforeRemoval=await evalPage('Ledger.rows()');
+   await click('removeCategory');await click('confirmRemoveCategory');
+   assert.equal(await evalPage('categoryNames("expense").includes("宠物")'),false);
+   assert.equal(await evalPage('Ledger.rows()'),beforeRemoval);
+   await evalPage('appRefresh(0,false,"home")');
+   assert.equal(await evalPage('page'),'home');
+   assert.equal(await evalPage('document.querySelector("#page .entry b").textContent'),'宠物');
+
+   // Only the test page gets this simulated Android bridge. Keep real local storage unchanged.
+   await evalPage(`window.fakeSettings={background:true,prompt:true,wechat:true,bank:true,
+      diagnostics:Object.fromEntries(Object.keys(sources).map(k=>[k,{}]))};
+      window.Ledger={...Ledger,offline:false,settings:()=>JSON.stringify(fakeSettings),
+      toggle:(k,v)=>fakeSettings[k]=v,permission:k=>window.requested=k};
+      appRefresh(0,true)`);
+   await click('enable');
+   await click('close');
+   assert.equal(await evalPage('!!cfg.auto'),false);
+   await click('enable');
+   await click('authorize');
+   assert.equal(await evalPage('window.requested'),'access');
+   const headline=()=>evalPage('document.querySelector(".setup-title").textContent');
+   assert.match(await headline(),/需要通知使用权/);
+   await evalPage('fakeSettings.access=true;appRefresh()');
+   assert.match(await headline(),/连接已断开/);
+   await evalPage('fakeSettings.connected=true;appRefresh()');
+   assert.match(await headline(),/常驻未启动/);
+   await evalPage('fakeSettings.running=true;refreshDiagnostics()');
+   assert.match(await headline(),/后台运行中/);
+   await click('background');
+   await evalPage('document.querySelector("#sheet [data-arg=background]").click()');
+   assert.equal(await evalPage('cfg.background'),false);
+   await click('close');
+   await click('reminders');
+   for (const mode of ['all','off','pending']){
+     await evalPage(`document.querySelector('#sheet [data-arg="${mode}"]').click()`);
+     assert.deepEqual(await evalPage('[cfg.auto,cfg.prompt,cfg.promptAll]'),[true,mode!=='off',mode==='all']);
+   }
+   await click('close');
+   await evalPage('fakeSettings.wechat=fakeSettings.bank=false;appRefresh()');
+   assert.match(await headline(),/未选择记账来源/);
+   await click('diagnostics');
+   assert.match(await evalPage('$("diagnosticRows").textContent'),/此来源已关闭/);
+   await click('close');
+   await evalPage('document.querySelector("[data-arg=auto]").click()');
+   assert.equal(await evalPage('!!cfg.auto'),false);
    assert.equal(exceptions.length,0);
-   console.log('PASS displayed categories and merchant details; repeated XLSX import skipped');
+   console.log('PASS XLSX import, batch confirmation, swipe, shortcuts, custom categories, setup, background and reminder states');
  } finally {
    await send('Browser.close',{},null);
    socket.close();

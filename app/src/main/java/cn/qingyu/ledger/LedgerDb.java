@@ -12,8 +12,10 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /** All UI and notification writes go through one local database. */
@@ -173,6 +175,33 @@ public final class LedgerDb extends SQLiteOpenHelper {
         }
     }
 
+    /** Assign one category to the selected entries that are still pending. */
+    synchronized Set<Long> confirmPending(JSONArray ids, String type, String category) throws JSONException {
+        String label = category.trim();
+        if (!"expense".equals(type) && !"income".equals(type) && !"transfer".equals(type))
+            throw new IllegalArgumentException("收支类型无效");
+        if (label.isEmpty() || label.length() > 32) throw new IllegalArgumentException("分类无效");
+        Set<Long> updated = new HashSet<>();
+        if (ids.length() == 0) return updated;
+        ContentValues fields = new ContentValues();
+        fields.put("category", label);
+        fields.put("edited", 1);
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < ids.length(); i++) {
+                long id = Long.parseLong(ids.get(i).toString());
+                if (id <= 0) throw new IllegalArgumentException("记录编号无效");
+                if (db.update("entries", fields, "id=? AND type=? AND category=''",
+                        new String[]{Long.toString(id), type}) == 1) updated.add(id);
+            }
+            db.setTransactionSuccessful();
+            return updated;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public synchronized boolean delete(long id) {
         return getWritableDatabase().delete("entries", "id=?", args(id)) == 1;
     }
@@ -189,6 +218,10 @@ public final class LedgerDb extends SQLiteOpenHelper {
     }
 
     public synchronized long record(TransactionParser.Result r, String source, String eventKey, long time) {
+        return record(r,source,eventKey,time,false);
+    }
+
+    synchronized long record(TransactionParser.Result r, String source, String eventKey, long time, boolean replay) {
         ContentValues v = values(r.type, r.cents, time, r.category, r.merchant, r.channel, "");
         v.put("source", source);
         Dedup current = Dedup.fingerprint(time, source, r.walletHint, eventKey,
@@ -203,6 +236,13 @@ public final class LedgerDb extends SQLiteOpenHelper {
                     + "key_hash, ref_hash, merchant_hash, bank_hash, card_hash"
                     + " FROM seen WHERE amount_key=? ORDER BY stamp DESC", new String[]{amountKey})) {
                 while (c.moveToNext()) {
+                    // Exact notification already processed, including for deleted entries.
+                    // Do not grow the fingerprint table on every reconnect.
+                    if (replay && time==c.getLong(1) && current.event.equals(c.getString(4))
+                            && source.equals(c.getString(2))) {
+                        db.setTransactionSuccessful();
+                        return -1;
+                    }
                     candidates.add(new Dedup(c.getLong(0), c.getLong(1), c.getString(2),
                             c.getString(3), c.getString(4), c.getString(5), c.getString(6),
                             c.getString(7), c.getString(8), c.getString(9)));

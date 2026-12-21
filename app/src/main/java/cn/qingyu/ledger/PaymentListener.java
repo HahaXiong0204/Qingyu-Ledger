@@ -19,29 +19,49 @@ public final class PaymentListener extends NotificationListenerService {
 
     @Override public void onListenerConnected() {
         connected = true;
+        CaptureService.listenerChanged(this);
         MainActivity.update(0);
+        if (!Capture.enabled(this) || !Capture.granted(this)) return;
+        boolean reconnect = Capture.prefs(this).contains("since");
+        Capture.beginWindow(this);
+        if (!reconnect) return;
+        // Read one snapshot only after binding. Process oldest first so the newest
+        // result wins. A snapshot never triggers a burst of old pop-ups.
+        long snapshot = System.currentTimeMillis();
+        try {
+            StatusBarNotification[] visible = getActiveNotifications();
+            if (visible == null) return;
+            java.util.Arrays.sort(visible,java.util.Comparator.comparingLong(StatusBarNotification::getPostTime));
+            for (StatusBarNotification sbn : visible) enqueue(sbn,snapshot);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // Some compatibility layers only deliver live events.
+        }
     }
     @Override public void onListenerDisconnected() {
         connected = false;
         PlatformHints.clear();
         ListenerProbe.disconnect();
         MainActivity.update(0);
-        if (Capture.enabled(this) && Capture.granted(this)) {
-            try { requestRebind(new android.content.ComponentName(this,PaymentListener.class)); }
-            catch (RuntimeException ignored) {}
-        }
+        CaptureService.listenerChanged(this);
     }
     @Override public void onDestroy() {
         connected = false;
         PlatformHints.clear();
         ListenerProbe.disconnect();
+        CaptureService.listenerChanged(this);
+        MainActivity.refreshStatus();
         super.onDestroy();
     }
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
+        enqueue(sbn,0);
+    }
+
+    private void enqueue(StatusBarNotification sbn,long snapshot) {
         if (sbn == null || !Capture.enabled(this)) return;
+        boolean replay = snapshot > 0;
         if (getPackageName().equals(sbn.getPackageName())) {
-            ListenerProbe.received(sbn);
+            if (!replay) ListenerProbe.received(sbn);
             return;
         }
         Notification n = sbn.getNotification();
@@ -51,14 +71,17 @@ public final class PaymentListener extends NotificationListenerService {
             try {
                 String platform = WalletSource.platformForPackage(sbn.getPackageName());
                 if (platform != null) {
-                    if (Capture.usePlatforms(this) && (n.flags & Notification.FLAG_GROUP_SUMMARY)==0)
+                    if (!replay && Capture.usePlatforms(this) && (n.flags & Notification.FLAG_GROUP_SUMMARY)==0)
                         platformSignal(platform,n.extras,sbn.getPostTime());
                     return;
                 }
                 src = Capture.resolve(this,sbn.getPackageName());
                 if (src == null || !Capture.enabled(this)) return;
                 long now = sbn.getPostTime();
+                if (replay && (!connected || !Capture.inWindow(this,src,sbn.getPackageName(),now,snapshot)
+                        || !Capture.granted(this))) return;
                 if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+                    if (replay) return;
                     // Child notifications are handled individually to avoid replaying old payments.
                     Capture.prefs(this).edit().putLong("summary_"+src,now).apply();
                     main.post(MainActivity::refreshStatus);
@@ -89,6 +112,7 @@ public final class PaymentListener extends NotificationListenerService {
                 TransactionParser.Result r = TransactionParser.parse(src,title,body);
                 if (!Capture.enabled(this)) return;
                 if (r == null) {
+                    if (replay) return;
                     String status = body.trim().isEmpty() || body.matches(".*(收到一条消息|发来一条消息|内容已隐藏|隐藏了内容).*")
                             ? "hidden" : "ignored";
                     Capture.observed(this,src,now,status);
@@ -96,7 +120,18 @@ public final class PaymentListener extends NotificationListenerService {
                     return;
                 }
                 String key = sbn.getKey()+"\n"+Dedup.hash(title+"\n"+body);
-                long id = LedgerDb.get(this).record(r,src,key,now);
+                long id = LedgerDb.get(this).record(r,src,key,now,replay);
+                if (id < 0) return;
+                if (id>0 && now>Capture.prefs(this).getLong("last",0))
+                    Capture.prefs(this).edit().putLong("last",now).apply();
+                if (replay) {
+                    if (id>0) Capture.observed(this,src,now,r.category.isEmpty()?"recoveredPending":"recovered");
+                    main.post(() -> {
+                        Reminder.reconcile(this);
+                        MainActivity.update(0);
+                    });
+                    return;
+                }
                 boolean waitForHint=false, classified=!r.category.isEmpty();
                 if(id>0 && "expense".equals(r.type) && Capture.usePlatforms(this)) {
                     boolean eligible=!classified && r.merchant.isEmpty() &&
@@ -108,7 +143,6 @@ public final class PaymentListener extends NotificationListenerService {
                     waitForHint=eligible && !classified;
                 }
                 Capture.observed(this,src,now,id==0?"duplicate":classified?"saved":"pending");
-                Capture.prefs(this).edit().putLong("last",now).apply();
                 // Save immediately. Only defer the prompt for an anonymous debit when opted in.
                 if (waitForHint) {
                     main.post(() -> MainActivity.update(0));

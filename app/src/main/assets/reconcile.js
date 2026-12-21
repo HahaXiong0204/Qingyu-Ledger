@@ -138,8 +138,11 @@ function billAction(action,k){
  drawBillReview();
 }
 function refreshDiagnostics(){
- if(modal!=='diagnostics'||Ledger.offline)return;
+ if(Ledger.offline||page!=='mine'&&modal!=='diagnostics')return;
  cfg=JSON.parse(Ledger.settings());
+ if(page==='mine')render();
+ if(modal==='background')backgroundSheet();
+ if(modal!=='diagnostics')return;
  $('diagnosticRows').innerHTML=diagnosticRows();
  $('probeCard').innerHTML=probeCard();
 }
@@ -148,22 +151,22 @@ function probeCard(){
  const action=(label,k)=>btn('permission',label,'chip mt',k);
  const probe=btn('probe',state==='idle'?'发送自检通知':'重新自检','chip mt');
  const messages={
-   idle:['安卓监听已连接','发送一条临时通知，检查青屿能否收到。不会记账。',probe],
+   idle:['通知已连接','试发一条通知，无需付款，不会记账。',probe],
    checking:['正在自检…','等待青屿接收测试通知，最多 5 秒。',''],
    passed:['已收到自检通知','自检仅验证青屿自己的通知。下方可查看微信和支付宝有没有送达。',probe],
    failed:['未收到自检通知','当前安卓环境没有传回通知。请检查系统权限和后台运行设置。',probe],
    alerts:['需要允许发送通知','只用于发送自检和账单提醒，不影响接收其他应用的通知。',action('允许发送通知','alerts')],
    access:['未授权读取通知','如果系统没有通知使用权入口，青屿就无法通过此接口记账。',action('打开通知使用权','access')],
    disconnected:['监听未连接','请检查系统通知使用权。若系统不支持该接口，可用粘贴识别。',action('检查系统设置','access')],
-   off:['通知记账未开启','请先在自动记账页打开开关。',btn('close','返回','chip mt')]
+   off:['自动记账未开启','请先在设置中开启自动记账。',btn('close','返回','chip mt')]
  };
  const [title,desc,button]=messages[state]||messages.idle;
  return `<b>${title}</b><p>${desc}</p>${button}`;
 }
 function diagnosticRows(){
- const labels={saved:'已入账',pending:'已入账，待确认',duplicate:'重复通知，已合并',ignored:'未识别为已完成交易',hidden:'未读到通知详情',error:'处理未完成'};
+ const labels={saved:'已入账',pending:'已入账，待确认',recovered:'重连后已补记',recoveredPending:'已补记，待确认',duplicate:'重复通知，已合并',ignored:'未识别为已完成交易',hidden:'未读到通知详情',error:'处理未完成'};
  return Object.entries(sources).map(([key,[name,symbol,color]])=>{
-   const s=cfg.diagnostics[key],time=s.time?dateText(s.time)+' '+timeText(s.time):'';
+   const s=cfg.diagnostics[key],time=s.time?recentTime(s.time):'';
    const summaryOnly=s.summary && (!s.time || s.summary>s.time+5000);
    const info=!cfg[key]?'此来源已关闭':summaryOnly?dateText(s.summary)+' '+timeText(s.summary)+'　仅收到合并摘要':time?time+'　'+(labels[s.result]||'已收到'):'暂无通知记录';
    return line(name,info,'',`<span class="source" style="color:${color};background:${color}16">${symbol}</span>`);
@@ -171,8 +174,9 @@ function diagnosticRows(){
 }
 function diagnostics(){
  cfg=JSON.parse(Ledger.settings());
- sheet('diagnostics','检查通知',`<div class="bill-intro" id="probeCard" role="status">${probeCard()}</div>
+ sheet('diagnostics','排查漏记',`<div class="bill-intro" id="probeCard" role="status">${probeCard()}</div>
+ <h3 class="pref-label">最近收到的通知（包括普通消息）</h3>
  <div id="diagnosticRows">${diagnosticRows()}</div>
- <p class="fine">这里显示各来源最近一条通知的处理结果，包括普通聊天。未收到交易通知时，开启悬浮窗也无法补记。</p>
+ <p class="fine">支付时没有新通知？请检查支付应用的交易提醒和通知详情。鸿蒙原生通知可能无法送达青屿，可导入账单补记。</p>
  <div class="actions">${btn('import','导入账单','secondary')}${btn('new','记一笔','primary')}</div>`);
 }

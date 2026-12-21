@@ -68,6 +68,23 @@ small,.small{font-size:12px}
 .row small{font-size:12px;margin-top:3px;line-height:1.48}
 .badge{height:36px;width:36px;border-radius:12px;background:var(--soft);color:var(--green)}
 .entry .amt{font-size:17px;font-weight:650;letter-spacing:-.2px}
+.swipe-row{--swipe-width:76px;position:relative;overflow:hidden}
+.swipe-row+.swipe-row{border-top:1px solid var(--line)}
+.swipe-row>.entry{position:relative;background:white;touch-action:pan-y pinch-zoom;transform:translateX(0);transition:transform .16s ease-out}
+.swipe-row.swipe-open>.entry{transform:translateX(calc(-1 * var(--swipe-width)))}
+.swipe-row.swipe-dragging>.entry{transition:none}
+.swipe-delete{position:absolute;inset:0 0 0 auto;width:var(--swipe-width);background:#b43c35;color:white;font-weight:600;pointer-events:none;opacity:0}
+.swipe-dragging .swipe-delete,.swipe-open .swipe-delete{opacity:1}
+.swipe-open .swipe-delete{pointer-events:auto}
+.swipe-delete:active{transform:none;background:#9d312b}
+@media(prefers-reduced-motion:reduce){.swipe-row>.entry{transition:none}}
+.pending-controls{gap:8px;margin:4px 0 9px}
+.pending-controls .chip{flex:none;min-height:40px}
+.pending-choice{cursor:pointer;min-height:56px}
+.pending-choice input{accent-color:var(--green);width:20px;height:20px;flex:none}
+.pending-choice .badge{display:none}
+.pending-actions{position:sticky;bottom:-21px;background:white;padding:12px 0 17px;z-index:2;border-top:1px solid var(--line)}
+#pickPendingCategory:disabled,#sheet [data-action="confirmPendingBatch"]:disabled{opacity:.4}
 .income{color:var(--green)}
 .transfer{color:#748580}
 .tag{font-size:11px;color:#ad6a10;background:#fff4d8;padding:2px 5px;border-radius:5px;margin-left:6px;font-weight:500}
@@ -106,6 +123,7 @@ small,.small{font-size:12px}
 #sheet.edit .fine{margin-top:9px}
 .primary,.secondary{display:flex;align-items:center;justify-content:center;gap:8px;padding:12px 17px;border-radius:14px;min-height:47px;font-weight:600}
 .primary{background:var(--green);color:white;flex:1}
+.primary.danger{background:#b43c35}
 .secondary{background:var(--bg)}
 .full{width:100%}
 .money{display:flex;align-items:center;gap:9px;font-size:30px;font-weight:650;height:63px;padding:0 15px;border-radius:16px;background:#f4f8f6}
@@ -115,6 +133,20 @@ small,.small{font-size:12px}
 .grid button{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px;padding:5px 0;color:#53645f}
 .grid .on{color:var(--green);font-weight:700}
 .grid .on .badge{outline:2px solid var(--green);outline-offset:2px}
+.category-grid .ell{display:block;max-width:100%}
+.category-grid .add-category{color:var(--green)}
+.category-grid .add-category .badge{background:#f5fbf9;border:1.5px dashed #79bcae}
+.picked-name{grid-column:1/-1;text-align:center;color:var(--green);overflow-wrap:anywhere}
+.default-category{display:flex;align-items:center;flex-direction:column;gap:5px;font-size:12px;color:#53645f}
+.remove-category{font-size:13px;min-height:42px;padding:0 7px;color:#ad4038}
+#sheet.composing>:not(#categoryComposer){display:none}
+#sheet.composing .category-icons{grid-template-columns:repeat(5,1fr);gap:6px;margin:6px 0 15px}
+.category-icons .badge{height:40px;width:40px;border-radius:14px}
+.category-name{padding:10px 12px;background:#f4f8f6;gap:12px}
+.category-name input{font-size:16px}
+#categoryHint{margin:5px 3px 0}
+#categoryHint.red{color:#ae4035}
+#categoryComposer .actions{position:sticky;bottom:-21px;background:white;padding:10px 0 16px;margin:0 0 -12px}
 .field{display:flex;align-items:center;gap:10px;min-height:49px;border-bottom:1px solid var(--line);font-size:14px}
 .field>span{width:60px;color:var(--muted)}
 .field input,.field select{flex:1;text-align:right;font-size:15px}

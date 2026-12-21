@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import org.json.JSONException;
 
 final class Capture {
@@ -42,12 +43,46 @@ final class Capture {
         return false;
     }
     static boolean enabled(Context c) { return prefs(c).getBoolean("auto",false); }
+    static boolean hasSource(Context c) {
+        for (String source : SOURCES) if (prefs(c).getBoolean(source,true)) return true;
+        return false;
+    }
+
+    // Start at the first authorised connection. Never scan notifications that predate
+    // enabling the ledger, a source or an individual bank, even after process death.
+    static synchronized void beginWindow(Context c) {
+        if (enabled(c) && !prefs(c).contains("since"))
+            prefs(c).edit().putLong("since",System.currentTimeMillis()).apply();
+    }
+    static synchronized void endWindow(Context c) {
+        if (prefs(c).contains("since")) prefs(c).edit().remove("since").apply();
+    }
+    static synchronized void toggle(Context c,String key,boolean value) {
+        SharedPreferences p = prefs(c);
+        if (p.contains(key) && p.getBoolean(key,false) == value) return;
+        SharedPreferences.Editor edit = p.edit().putBoolean(key,value);
+        if ("auto".equals(key)) {
+            edit.remove("since");
+            if (value && PaymentListener.connected && granted(c)) edit.putLong("since",System.currentTimeMillis());
+        } else if (key.startsWith("bank:") || Arrays.asList(SOURCES).contains(key)) {
+            edit.putLong("since_"+key,System.currentTimeMillis());
+        }
+        edit.apply();
+    }
+    static boolean inWindow(Context c,String src,String pkg,long posted,long snapshot) {
+        SharedPreferences p = prefs(c);
+        long since = p.getLong("since",0);
+        return since>0 && posted>=since && posted>=p.getLong("since_"+src,0)
+                && posted>=p.getLong("since_bank:"+pkg,0)
+                && posted<=snapshot && snapshot-posted<=24*60*60*1000L;
+    }
     static boolean usePlatforms(Context c) { return enabled(c) && prefs(c).getBoolean("platforms",false); }
     static boolean prompts(Context c) { return prefs(c).getBoolean("prompt",true); }
     static boolean ask(Context c,String category) {
         return prompts(c) && (category.isEmpty() || prefs(c).getBoolean("promptAll",false));
     }
     static void observed(Context c,String source,long time,String result) {
+        if (time < prefs(c).getLong("time_"+source,0)) return;
         prefs(c).edit().putLong("time_"+source,time).putString("result_"+source,result).apply();
     }
     static String source(Context c, String pkg) {
@@ -74,6 +109,8 @@ final class Capture {
         SharedPreferences p = prefs(c);
         try {
             JSONObject o = new JSONObject();
+            try { o.put("customCategories",new JSONArray(p.getString("customCategories","[]"))); }
+            catch (JSONException malformed) { o.put("customCategories",new JSONArray()); }
             JSONObject diagnostics = new JSONObject();
             for (String key : SOURCES) {
                 o.put(key,p.getBoolean(key,true));
@@ -86,6 +123,9 @@ final class Capture {
             boolean active=enabled(c), access=granted(c), connected=PaymentListener.connected;
             o.put("auto",active).put("prompt",prompts(c)).put("access",access)
                     .put("connected",connected).put("probe",ListenerProbe.status(c,active,access,connected))
+                    .put("background",CaptureService.preferred(c)).put("running",CaptureService.active())
+                    .put("restricted",CaptureService.restricted(c))
+                    .put("statusVisible",Reminder.canNotify(c,CaptureService.CHANNEL))
                     .put("overlay",Reminder.canOverlay(c)).put("alerts",Reminder.canNotify(c))
                     .put("hidden",p.getBoolean("hidden",false))
                     .put("budget",p.getLong("budget",0))

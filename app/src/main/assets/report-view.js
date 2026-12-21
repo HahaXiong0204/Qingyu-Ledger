@@ -142,7 +142,7 @@ function categories(){
  return `<section class="card report-block">
  <div class="between"><h2>${types[statType]}排行</h2></div>
  <div class="donut" style="background:conic-gradient(${stops})"><div><small>${types[statType]}合计</small><h2 ${moneyStyle(money(total),17,10)}>${money(total)}</h2></div></div>
- ${data.map(([name,v],i)=>btn('breakdown',`<i class="r-dot" style="background:${reportColors[i%reportColors.length]}"></i><b class="grow">${esc(name)}</b><small>${(v/total*100).toFixed(1)}%</small><b>${money(v)}</b>${icon('next',14)}`,'row',name)).join('')}</section>
+ ${data.map(([name,v],i)=>btn('breakdown',`<i class="r-dot" style="background:${reportColors[i%reportColors.length]}"></i><b class="grow ell">${esc(name)}</b><small>${(v/total*100).toFixed(1)}%</small><b>${money(v)}</b>${icon('next',14)}`,'row',name)).join('')}</section>
  <section class="card report-block"><h2>大额${types[statType]}</h2>
  ${major.map(r=>entry(r,dateText(r.time))).join('')}</section>`;
 }

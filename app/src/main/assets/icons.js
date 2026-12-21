@@ -1,5 +1,10 @@
 'use strict';
 const paths={
+ tag:'<path d="M3 4a1 1 0 0 1 1-1h8l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.25"/>',
+ cup:'<path d="M3 9h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 10h1a3 3 0 0 1 0 6h-1M6 3v2m4-3v3m4-2v2"/>',
+ paw:'<ellipse cx="5" cy="9.5" rx="1.8" ry="2.4"/><ellipse cx="19" cy="9.5" rx="1.8" ry="2.4"/><ellipse cx="9.5" cy="5" rx="1.7" ry="2.4"/><ellipse cx="14.5" cy="5" rx="1.7" ry="2.4"/><path d="M12 10c-2 0-3 2-5 4s-3 7 1.5 7c1.5 0 2.3-.9 3.5-.9s2 .9 3.5.9c4.5 0 3.5-5 1.5-7s-3-4-5-4Z"/>',
+ sport:'<path d="m4 12 8 8m0-16 8 8M9 15l6-6M2 15l7 7m6-20 7 7M4 20l2-2M18 6l2-2"/>',
+ shirt:'<path d="m9 3-6 3-1 6 4 1v8h12v-8l4-1-1-6-6-3a3 3 0 0 1-6 0Z"/>',
  settings:'<path d="M10 2h4l.6 2.5 2.2 1.2 2.4-.7 2 3.4-1.9 1.8v3.4l1.9 1.9-2 3.5-2.6-.7-2.1 1.2L14 22h-4l-.6-2.5-2.2-1.2-2.4.7-2-3.5 1.9-1.9v-3.3L2.8 8.4l2-3.4 2.4.7 2.2-1.2z"/><circle cx="12" cy="12" r="3.35"/>',
  paste:'<rect x="8.5" y="2.5" width="7" height="4" rx="1.6"/><path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8m-8 5h5"/>',
  logo:'<path fill="#0A8876" stroke="none" d="M11 1 3 16h8zm2 4v11h8zM1 18q11 2 22 0l-4 4H5z"/><circle cx="18.5" cy="4" r="2.6" fill="#ffab50" stroke="none"/>',
@@ -49,7 +54,22 @@ const categoryIcon = {
  理财:['trend'],收款:['wallet'],退款:['refund'],红包:['gift','#E97668','#FFECE8'],转账:['arrows'],还款:['card'],
  待确认:['pending','#B97A1A','#FFF3D9']
 };
-function badge(cat,size=21){
- const [kind,fg='#0B9075',bg='#DDF6EC']=categoryIcon[cat||'待确认']||categoryIcon.其他;
+const customIcons={
+ tag:['标签','#09836E','#E0F5EE'],cup:['咖啡','#AE6E40','#FCECDD'],paw:['宠物','#CC6A58','#FFECE8'],
+ sport:['运动','#397ACA','#E7F1FF'],shirt:['衣物','#9664B8','#F2E8FB'],
+ food:['餐饮','#D88327','#FFF1D9'],shop:['购物','#E97668','#FFECE8'],home:['居家','#8970C6','#F0EBFF'],
+ car:['出行','#437CD0','#E8F1FF'],movie:['影音','#CA6195','#FDEAF5'],
+ book:['学习','#5A8CCA','#E5F4FE'],plane:['旅行','#199AAD','#E6F7F9'],gift:['礼物','#CE726D','#FFE9E5'],
+ wallet:['钱包','#09836E','#E0F5EE'],trend:['理财','#5577BA','#EAF1FF']
+};
+function customBadge(kind,size=21){
+ const [,fg,bg]=customIcons[kind];
+ return `<span class="badge" style="color:${fg};background:${bg}">${icon(kind,size)}</span>`;
+}
+function badge(cat,type,size=21){
+ const custom=cat&&(cfg.customCategories||[]).find(c=>c.type===type&&c.name===cat);
+ if(custom&&Object.prototype.hasOwnProperty.call(customIcons,custom.icon))return customBadge(custom.icon,size);
+ const label=cat||'待确认';
+ const [kind,fg='#0B9075',bg='#DDF6EC']=Object.prototype.hasOwnProperty.call(categoryIcon,label)?categoryIcon[label]:categoryIcon.其他;
  return `<span class="badge" style="color:${fg};background:${bg}">${icon(kind,size)}</span>`;
 }

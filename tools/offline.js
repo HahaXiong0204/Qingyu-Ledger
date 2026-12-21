@@ -19,7 +19,17 @@ function installOffline() {
   const integer = n => Number.isSafeInteger(n) && n > 0;
   const validBudget = n => Number.isSafeInteger(n) && n >= 0 && n <= maxCents;
   const field = text => text == null ? '' : text.trim();
-  let book = {next:1, budget:0, hidden:false, rows:[]};
+  let book = {next:1, budget:0, hidden:false, customCategories:[], rows:[]};
+  function categories(list) {
+    const names = new Set();
+    return list.map(({type,name,icon})=>{
+      if (!known(types,type) || typeof name!=='string' || !name.trim() || [...name].length>12 ||
+          name==='待确认' || !/^[a-z]{1,20}$/.test(icon) || names.has(type+'/'+name))
+        throw new Error('无效分类');
+      names.add(type+'/'+name);
+      return {type,name,icon};
+    });
+  }
   let snapshot = null, blocked = '';
 
   // Whitelist fields rather than retaining the original file, reference or notification text.
@@ -32,17 +42,17 @@ function installOffline() {
       importKey:importKey.toLowerCase()};
   }
   // Compact rows reduce the cost of storing a full year of transactions in localStorage.
-  function encode({next, budget, hidden, rows}) {
-    return JSON.stringify({next, budget, hidden, rows:rows.map(r => [
+  function encode({next, budget, hidden, customCategories, rows}) {
+    return JSON.stringify({next, budget, hidden, customCategories, rows:rows.map(r => [
       r.id, r.time, r.type, r.cents, r.category, r.merchant, r.channel, r.note, r.source, r.importKey
     ])});
   }
   function decode(text) {
-    const {next, budget, hidden, rows} = JSON.parse(text);
+    const {next, budget, hidden, rows, customCategories=[]} = JSON.parse(text);
     if (!integer(next) || !validBudget(budget) || typeof hidden !== 'boolean' || !Array.isArray(rows))
       throw new Error('无效账本');
     const ids = new Set();
-    return {next, budget, hidden, rows:rows.map(values => {
+    return {next, budget, hidden, customCategories:categories(customCategories), rows:rows.map(values => {
       const [id,time,type,cents,category,merchant,channel,note,source,hash] = values;
       if (ids.has(id) || id >= next) throw new Error('无效编号');
       ids.add(id);
@@ -114,7 +124,11 @@ function installOffline() {
   }
   window.Ledger = {
     offline:true,
-    settings:() => JSON.stringify({budget:book.budget, hidden:book.hidden}),
+    settings:() => JSON.stringify({budget:book.budget, hidden:book.hidden, customCategories:book.customCategories}),
+    saveCategories(json) {
+      try { return commit({customCategories:categories(JSON.parse(json))}); }
+      catch (_) { return false; }
+    },
     rows:() => JSON.stringify(ordered().map(({importKey, ...r}) => ({...r, imported:!!importKey}))),
     importedKeys:() => JSON.stringify(keys()),
     toggle(name, value) { return name === 'hidden' && commit({hidden:!!value}); },
@@ -134,6 +148,22 @@ function installOffline() {
         rows[at] = entry(r, id, rows[at].source, rows[at].importKey);
         return commit({rows}) ? id : 0;
       } catch (_) { return 0; }
+    },
+    confirmPending(json,type,category) {
+      try {
+        const ids = JSON.parse(json);
+        const label = field(category);
+        if (!Array.isArray(ids) || !ids.every(integer) || !known(types,type) || !label || label.length > 32) return -1;
+        const selected = new Set(ids);
+        let updated = 0;
+        const rows = book.rows.map(r => {
+          if (!selected.has(r.id) || r.type !== type || r.category) return r;
+          updated++;
+          return {...r, category:label};
+        });
+        if (!updated) return 0;
+        return commit({rows}) ? updated : -1;
+      } catch (_) { return -1; }
     },
     remove(id) {
       const rows = book.rows.filter(r => r.id !== id);
@@ -241,7 +271,11 @@ function test() {
   assert.deepEqual(JSON.parse(l.importedKeys()), ['a'.repeat(64)]);
   assert.ok(l.budget(50000) && l.toggle('hidden',true));
   const again = open();
-  assert.deepEqual(JSON.parse(again.settings()), {budget:50000,hidden:true});
+  assert.deepEqual(JSON.parse(again.settings()), {budget:50000,hidden:true,customCategories:[]});
+  const pet={type:'expense',name:'宠物',icon:'paw'};
+  assert.equal(again.saveCategories(JSON.stringify([pet,pet])),false);
+  assert.equal(again.saveCategories(JSON.stringify([pet])),true);
+  assert.deepEqual(JSON.parse(open().settings()).customCategories,[pet]);
   const [first,second] = JSON.parse(again.rows());
   assert.ok(first.id === 2 && first.imported && !first.importKey && !second.imported);
   assert.equal(again.save(JSON.stringify({...first, source:'manual',category:'餐饮'})), 2);
@@ -261,6 +295,7 @@ function test() {
   assert.equal(again.importRows(JSON.stringify([historical])),0);
   const before = stored;
   quota = true;
+  assert.equal(again.saveCategories('[]'), false);
   assert.equal(again.save(JSON.stringify(source)), 0);
   assert.equal(again.importRows(JSON.stringify([{...imported,importKey:'b'.repeat(64)}])), -1);
   assert.equal(stored, before);

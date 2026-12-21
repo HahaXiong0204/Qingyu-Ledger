@@ -7,7 +7,6 @@ import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
-import android.service.notification.NotificationListenerService;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
@@ -23,6 +22,8 @@ public final class MainActivity extends Activity {
     private static volatile WeakReference<MainActivity> foreground = new WeakReference<>(null);
     private WebView web;
     private boolean ready;
+    private boolean openSettings;
+    private String shortcut = "";
     private long pending;
     private static final String ORIGIN = "https://appassets.androidplatform.net/";
     private static final int EXPORT = 80, PICK_BILL = 81;
@@ -30,7 +31,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        pending = getIntent().getLongExtra("edit",0);
+        if (state==null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0)
+            readDestination(getIntent());
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController controller = getWindow().getDecorView().getWindowInsetsController();
@@ -101,16 +103,23 @@ public final class MainActivity extends Activity {
         web.loadUrl(ORIGIN+"index.html");
     }
 
+    private void readDestination(Intent i) {
+        pending = i.getLongExtra("edit",0);
+        openSettings = i.getBooleanExtra("settings",false);
+        String target = i.getStringExtra("shortcut");
+        shortcut = ("new".equals(target) || "pending".equals(target) || "home".equals(target)) ? target : "";
+    }
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        pending = i.getLongExtra("edit",0);
-        refresh();
+        readDestination(i);
+        // Deliver once after resume, when the WebView can focus the amount field.
+        if (visible()) refresh();
     }
     @Override protected void onResume() {
         super.onResume();
         foreground = new WeakReference<>(this);
         Reminder.hide();
-        if (pending<=0 && Capture.enabled(this) && Capture.prompts(this)) {
+        if (shortcut.isEmpty() && !openSettings && pending<=0 && Capture.enabled(this) && Capture.prompts(this)) {
             long review = Capture.prefs(this).getLong("reviewOnReturn",0);
             if (review>0) {
                 JSONObject row=LedgerDb.get(this).find(review);
@@ -118,14 +127,8 @@ public final class MainActivity extends Activity {
                 else Reminder.acknowledged(this,review);
             }
         }
+        CaptureService.sync(this);
         refresh();
-        reconnectIfNeeded();
-    }
-    private void reconnectIfNeeded() {
-        if (Capture.enabled(this) && Capture.granted(this) && !PaymentListener.connected) {
-            try { NotificationListenerService.requestRebind(new ComponentName(this,PaymentListener.class)); }
-            catch (RuntimeException | LinkageError ignored) {}
-        }
     }
     @Override protected void onPause() {
         if (foreground.get() == this) foreground.clear();
@@ -138,14 +141,18 @@ public final class MainActivity extends Activity {
         a.refresh();
         return true;
     }
+    static boolean visible() { return foreground.get() != null; }
     static void refreshStatus() {
         MainActivity a=foreground.get();
         if (a!=null && a.ready) a.web.evaluateJavascript("window.refreshDiagnostics && refreshDiagnostics()",null);
     }
     private void refresh() {
-        if (!ready) return;
+        if (!ready || foreground.get()!=this) return;
         if(pending>0) Reminder.acknowledged(this,pending);
-        web.evaluateJavascript("window.appRefresh && appRefresh("+pending+")",null);
+        web.evaluateJavascript("window.appRefresh && appRefresh("+pending+","+openSettings+","
+                +JSONObject.quote(shortcut)+")",null);
+        shortcut = "";
+        openSettings = false;
         pending = 0;
     }
     @Override public void onBackPressed() {
@@ -182,6 +189,14 @@ public final class MainActivity extends Activity {
         Intent intent;
         switch (type) {
             case "access":
+                if (Build.VERSION.SDK_INT >= 30) try {
+                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                    new ComponentName(this,PaymentListener.class).flattenToString()));
+                    return;
+                } catch (RuntimeException | LinkageError unavailable) {
+                    // Some vendors only expose the screen listing all notification listeners.
+                }
                 intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
                 break;
             case "overlay":
@@ -208,7 +223,28 @@ public final class MainActivity extends Activity {
         final Context c = getApplicationContext();
         final LedgerDb db = LedgerDb.get(c);
         @JavascriptInterface public String settings() { return Capture.state(c); }
+        @JavascriptInterface public boolean saveCategories(String json) {
+            try {
+                JSONArray list = new JSONArray(json);
+                JSONArray saved = new JSONArray();
+                Set<String> names = new HashSet<>();
+                for (int i=0;i<list.length();i++) {
+                    JSONObject category = list.getJSONObject(i);
+                    String type = category.getString("type");
+                    String name = category.getString("name").trim();
+                    String icon = category.getString("icon");
+                    if (!type.matches("expense|income|transfer") || name.isEmpty()
+                            || name.codePointCount(0,name.length())>12 || "待确认".equals(name)
+                            || !icon.matches("[a-z]{1,20}") || !names.add(type+"/"+name)) return false;
+                    saved.put(new JSONObject().put("type",type).put("name",name).put("icon",icon));
+                }
+                return Capture.prefs(c).edit().putString("customCategories",saved.toString()).commit();
+            } catch (RuntimeException | JSONException invalid) { return false; }
+        }
         @JavascriptInterface public String probe() { return ListenerProbe.start(c); }
+        @JavascriptInterface public void reconnect() {
+            runOnUiThread(() -> CaptureService.sync(c));
+        }
         // Only the foreground form's explicit paste button calls this. Never resolve content URIs.
         @JavascriptInterface public String pasteReceipt() {
             try {
@@ -237,6 +273,13 @@ public final class MainActivity extends Activity {
                 return id;
             } catch (Exception e) { return 0; }
         }
+        @JavascriptInterface public int confirmPending(String json,String type,String category) {
+            try {
+                Set<Long> updated = db.confirmPending(new JSONArray(json),type,category);
+                if (!updated.isEmpty()) runOnUiThread(() -> Reminder.clearConfirmed(c,updated));
+                return updated.size();
+            } catch (Exception e) { return -1; }
+        }
         @JavascriptInterface public boolean remove(long id) {
             try {
                 if (!db.delete(id)) return false;
@@ -245,11 +288,13 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException e) { return false; }
         }
         @JavascriptInterface public void toggle(String key,boolean value) {
-            if (!Arrays.asList("auto","prompt","promptAll","platforms","hidden","wechat","alipay","bank","sms","unionpay").contains(key)
+            if (!Arrays.asList("auto","background","prompt","promptAll","platforms","hidden","wechat","alipay","bank","sms","unionpay").contains(key)
                     && !key.matches("bank:[a-zA-Z0-9_.]+")) return;
-            Capture.prefs(c).edit().putBoolean(key,value).apply();
-            if (!"hidden".equals(key) && !key.startsWith("prompt")) PlatformHints.clear();
-            if(value && "auto".equals(key)) runOnUiThread(MainActivity.this::reconnectIfNeeded);
+            Capture.toggle(c,key,value);
+            if (!"hidden".equals(key) && !key.startsWith("prompt")) {
+                PlatformHints.clear();
+                runOnUiThread(() -> CaptureService.sync(c));
+            }
             if (!value && "auto".equals(key)) ListenerProbe.disconnect();
             if (!value && ("auto".equals(key) || "prompt".equals(key)))
                 runOnUiThread(() -> Reminder.clear(c,0));

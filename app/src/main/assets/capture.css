@@ -15,3 +15,40 @@
 #sheet.review button:disabled{opacity:.4}
 #diagnosticRows .row{padding:12px 4px}
 .offline-help{line-height:1.7;font-size:14px;color:#4e6862}
+.capture-warning{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;border-radius:14px;background:#fff1d9;color:#88561a;font-size:13px;padding:9px 14px;margin-top:12px}
+.setup-card{padding:17px 18px 14px;border-radius:22px;background:linear-gradient(180deg,#def5eb 20%,#def5eb00 43%),linear-gradient(93deg,#def5eb 28%,#def5ebde 48%,#def5eb09 80%),url(island.svg) right 0 top 39px/96% 88% no-repeat,#def5eb}
+.setup-title{font-size:19px;font-weight:700;color:#174e42;gap:9px;flex-wrap:wrap}
+.setup-state{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:#0c715f}
+.setup-state i{transform:scale(.72)}
+.setup-title i{display:block;width:9px;height:9px;border-radius:50%;background:#09816d;box-shadow:0 0 0 4px #05866f15;margin:0 3px}
+.setup-card p{color:#43675d;margin:7px 0 9px;font-size:13px;max-width:61%;line-height:1.65}
+.setup-card .toggle{box-shadow:0 0 0 3px #ffffffa0}
+.setup-card.needs-attention{background:#fdf0dc}
+.needs-attention .setup-title,.needs-attention p{color:#845720}
+.needs-attention .setup-title i{background:#c77b26;box-shadow:0 0 0 4px #b974261c}
+.needs-attention p{max-width:none}
+.setup-action,.setup-link,.privacy-link{display:flex;align-items:center;justify-content:center;gap:4px;font-size:14px;color:#057160;min-height:40px;font-weight:600}
+.setup-action{background:#087c69;color:white;border-radius:20px;padding:8px 14px 8px 17px}
+.setup-card .setup-link{padding:0 12px;background:#ffffffb8;border-radius:22px}
+.preferences .compact-settings .row{padding:11px 17px;min-height:58px}
+.preferences .compact-settings .row+.row{border-top:none;position:relative}
+.preferences .compact-settings .row+.row:before{content:"";position:absolute;top:0;left:63px;right:14px;height:1px;background:var(--line)}
+.preferences .badge{background:#eff7f4;color:#247866}
+.preferences [data-action="reminders"] .badge,.preferences [data-action="wallet"] .badge{background:#fdf4e5;color:#b47325}
+.preferences [data-action="sources"] .badge,.preferences [data-action="export"] .badge{background:#edf4fc;color:#4476ab}
+.preferences .status{font-size:13px;gap:5px;color:#687d76}
+.preferences .status svg{color:#99aca6}
+.pref-label{color:#637b74;letter-spacing:.5px;font-size:13px;margin:20px 4px 8px;font-weight:550}
+.privacy-link{margin:16px auto 0;color:#526e65;font-size:13px;font-weight:500}
+.version{margin-top:4px;font-size:12px;color:#768982;text-align:center}
+.how-to{border-radius:16px;padding:15px;background:#eff7f4;color:#1b5146}
+.how-to p,.pref-more{font-size:13px;line-height:1.75;margin-top:6px;color:#4c6860}
+.how-to .setup-link{margin-bottom:-7px}
+.pref-more summary{cursor:pointer;padding:8px 12px;color:#157364}
+.pref-more p{padding:0 12px}
+.option .choice{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1.5px solid #bfcec9}
+.option.selected{background:#ecf8f3;border-radius:15px;color:#126856}
+.option.selected,.option.selected+.option{border-color:transparent}
+.option.selected .choice{background:var(--green);color:white;border:0}
+.toggle{position:relative}
+.toggle:before{content:"";position:absolute;inset:-9px -4px}

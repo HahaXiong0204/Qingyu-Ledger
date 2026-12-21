@@ -19,29 +19,59 @@ const parseMoney=str=>/^\d{1,9}(\.\d{0,2})?$/.test(str)?Math.round(Number(str)*1
 const btn=(act,label,cl='',arg='',extra='')=>`<button type="button" class="${cl}" data-action="${act}" data-arg="${esc(arg)}" ${extra}>${label}</button>`;
 const ico=(act,name,label,arg='')=>btn(act,icon(name,22),'ico',arg,`aria-label="${label}"`);
 const tabs=(act,choices,current)=>`<div class="tabs">${Object.entries(choices).map(([key,val])=>btn(act,val,current===key?'on':'',key)).join('')}</div>`;
-const sw=(key,on=cfg[key])=>btn('toggle','<i></i>','toggle '+(on?'on':''),key,`role="switch" aria-checked="${!!on}" aria-label="${esc((sources[key]||[])[0]||({auto:'自动记账',prompt:'用途不明时弹窗',promptAll:'已分类也提醒',hidden:'隐藏金额',platforms:'平台通知辅助分类'})[key]||key)}"`);
+const sw=(key,on=cfg[key])=>btn('toggle','<i></i>','toggle '+(on?'on':''),key,`role="switch" aria-checked="${!!on}" aria-label="${esc((sources[key]||[])[0]||({auto:'自动记账',background:'后台常驻',prompt:'用途不明时弹窗',promptAll:'已分类也提醒',hidden:'隐藏金额',platforms:'平台通知辅助分类'})[key]||key)}"`);
 const item=(name,title,sub,act,arg='',status='')=>btn(act,`<span class="badge">${icon(name)}</span><div class="grow"><b>${title}</b>${sub?'<small>'+sub+'</small>':''}</div><span class="status">${status}${icon('next',16)}</span>`,'row',arg);
 const line=(title,sub,action,start='')=>`<div class="row">${start}<div class="grow"><b>${title}</b>${sub?'<small>'+sub+'</small>':''}</div>${action}</div>`;
 const closeBtn=()=>ico('close','close','关闭');
 const moneyStyle=(s,base,width)=>s.length>width?`style="font-size:${Math.max(11,Math.floor(base*width/s.length))}px"`:'';
 let rows=[],cfg={},page='home',month=monthText(Date.now()),filter='all',day='',statType='expense',modal='',draft,bankList=[],year,calMonth,toastTimer;
+const pendingSelection=new Set();
+let pendingType, pendingCategory;
 function toast(s){$('notice').textContent=s;$('notice').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('notice').hidden=true,2300)}
 function read(){cfg=JSON.parse(Ledger.settings());rows=JSON.parse(Ledger.rows())}
 function setPage(to){page=to;day='';filter='all';render();window.scrollTo(0,0)}
 function sheet(kind,title,html){
- modal=kind;$('sheet').className=kind==='edit'||kind==='review'?kind:'';
+ modal=kind;$('sheet').className=['edit','review','pendingBatch'].includes(kind)?kind:'';
  $('sheet').innerHTML=`<div class="sheetHead between"><h2>${title}</h2>${closeBtn()}</div>${html}`;
  $('layer').hidden=false;$('sheet').scrollTop=0;document.body.style.overflow='hidden';
 }
 function closeSheet(){
+ if($('categoryComposer')){closeCategoryComposer();return}
  if(modal==='review')billReview=null;
  modal='';$('layer').hidden=true;$('sheet').innerHTML='';document.body.style.overflow='';
 }
-function appBack(){if(modal){closeSheet();return true}if(page==='auto'){setPage('mine');return true}if(page!=='home'){setPage('home');return true}if(day||filter!=='all'){day='';filter='all';render();return true}return false}
-function appRefresh(id){
- read();render();
+function appBack(){
+ if($('categoryComposer')){closeCategoryComposer();return true}
+ if(modal==='removeCategory'){manageCategories(managedType);return true}
+ if(modal==='pendingCategory'){pendingBatchSheet();return true}
+ if(modal==='pendingBatch'){pendingSheet();return true}
+ if(modal){closeSheet();return true}
+ if(openSwipeRow){setSwipeOpen(openSwipeRow,false);return true}
+ if(page!=='home'){setPage('home');return true}
+ if(day||filter!=='all'){day='';filter='all';render();return true}
+ return false;
+}
+function appRefresh(id,settings,shortcut){
+ read();
+ if(shortcut){
+   // Do not discard an unsaved entry or a selection when a notification is tapped.
+   if($('categoryComposer')||['edit','review','import','pendingBatch','pendingCategory','budget','delete','removeCategory','test'].includes(modal)){
+     if(shortcut==='new'&&modal==='edit'&&!draft.id&&!$('categoryComposer'))$('amount').focus();
+     else toast('请先完成或关闭当前操作');
+     return;
+   }
+   closeSheet();
+   month=monthText(Date.now());setPage('home');
+   if(shortcut==='new')edit();
+   if(shortcut==='pending')pendingSheet();
+   return;
+ }
+ if(settings&&!modal){page='mine';window.scrollTo(0,0)}
+ render();
+ if(modal==='background')backgroundSheet();
  if(modal==='diagnostics')refreshDiagnostics();
  if(modal==='reminders')reminderSheet();
+ if(modal==='pendingBatch')pendingBatchSheet(true);
  if(modal==='edit' && draft && draft.id && !draft.category){
    const updated=rows.find(r=>r.id===draft.id);
    if(updated && updated.category && updated.type===draft.type){
@@ -58,8 +88,9 @@ function appRefresh(id){
  }else if(modal==='pending')pendingSheet();
 }
 function render(){
+ if(openSwipeRow)setSwipeOpen(openSwipeRow,false);
  const list=rows.filter(r=>monthText(r.time)===month);
- $('page').innerHTML=page==='home'?home(list):page==='stats'?stats():page==='auto'&&!Ledger.offline?automatic():mine();
+ $('page').innerHTML=page==='home'?home(list):page==='stats'?stats():mine();
  $('nav').hidden=page!=='home'&&page!=='stats';
  $('nav').innerHTML=btn('page',icon('book',22)+'明细','navbtn '+(page==='home'?'on':''),'home')
    +btn('new',icon('add',20)+'记一笔','quick-add')
@@ -70,17 +101,23 @@ function entryDetails(r,when){
  const merchant=r.source==='ledger'&&r.merchant===r.category?'':r.merchant;
  return [when,r.channel,merchant,r.note].filter(Boolean).join(' · ');
 }
-function entry(r,when=timeText(r.time)){
- return btn('edit',`${badge(r.category)}<div class="grow"><b class="ell">${esc(entryTitle(r))}${!r.category?'<span class="tag">待确认</span>':''}</b><small class="ell">${esc(entryDetails(r,when))}</small></div><span class="amt ${r.type}">${signed(r)}${money(r.cents)}</span>`,'row entry',r.id);
+function entryContent(r,when){
+ return `${badge(r.category,r.type)}<div class="grow"><b class="ell">${esc(entryTitle(r))}${!r.category?'<span class="tag">待确认</span>':''}</b><small class="ell">${esc(entryDetails(r,when))}</small></div><span class="amt ${r.type}">${signed(r)}${money(r.cents)}</span>`;
 }
-function grouped(list,full=false){
+function entry(r,when=timeText(r.time)){
+ return btn('edit',entryContent(r,when),'row entry',r.id);
+}
+function swipeEntry(r){
+ return `<div class="swipe-row">${btn('swipeDelete','删除','swipe-delete',r.id,'tabindex="-1" aria-hidden="true"')}${entry(r)}</div>`;
+}
+function grouped(list,full=false,drawEntry=entry){
  const groups={};
  for(const r of list){const day=dateText(r.time); if(!groups[day])groups[day]=[];groups[day].push(r)}
  return Object.entries(groups).map(([d,rs])=>{
    const spend=sum(rs,'expense'),inc=sum(rs,'income');
    const summary=[spend?'支 '+money(spend):'',inc?'收 '+money(inc):''].filter(Boolean).join('　');
    const label=(full?d.slice(0,5):'')+d.slice(5).replace('-','月')+'日';
-   return `<div class="between group"><span><strong>${dayName(d)}</strong>${label}</span><span>${summary}</span></div><div class="card">${rs.map(r=>entry(r)).join('')}</div>`;
+   return `<div class="between group"><span><strong>${dayName(d)}</strong>${label}</span><span>${summary}</span></div><div class="card">${rs.map(r=>drawEntry(r)).join('')}</div>`;
  }).join('');
 }
 function blank(title,sub,action=''){
@@ -102,15 +139,75 @@ function home(list){
  <div class="line">${btn('month',monthName(month)+icon('down',15),'line month')}${ico('toggle',cfg.hidden?'hide':'eye','切换金额可见性','hidden')}</div>
  <div class="hero-total"><div class="info">支出（元）</div><div class="big" ${moneyStyle(money(expense),32,9)}>${money(expense)}</div></div>
  <div class="split">${[['收入',income],['结余',income-expense]].map(([name,n])=>`<div><div class="info">${name}</div><b ${moneyStyle(money(n),18,10)}>${money(n)}</b></div>`).join('')}</div></section>
+ ${!Ledger.offline&&cfg.auto&&setupIssue()?btn('page',icon('auto',17)+'<span class="grow">自动记账 · '+setupIssue().title+'</span>'+icon('next',15),'capture-warning','mine'):''}
  <div class="between filters">${tabs('filter',{all:'全部',expense:'支出',income:'收入'},filter)}
  ${pending?btn('pending',icon('pending',15)+'待确认 '+pending+icon('next',13),'review-link'):''}</div>
  ${day?btn('clearDay',day+icon('close',15),'searchChip'):''}
- ${matches.length?grouped(matches):!rows.length?blank('从第一笔账开始',Ledger.offline?'导入已有账单，或点下方记一笔。':'点下方记一笔，或开启通知自动记账。',Ledger.offline?btn('import','导入账单','chip'):btn('page',icon('auto',16)+'设置自动记账','chip','auto')):blank(day?'当天暂无明细':'本月暂无'+(types[filter]||'明细'),'可切换日期或查看其他月份。')}
+ ${matches.length?grouped(matches,false,swipeEntry):!rows.length?blank('从第一笔账开始',Ledger.offline?'导入已有账单，或点下方记一笔。':cfg.auto?'点下方记一笔，或导入已有账单。':'点下方记一笔，或开启自动记账。',Ledger.offline||cfg.auto?btn('import','导入账单','chip'):btn('page',icon('auto',16)+'设置自动记账','chip','mine')):blank(day?'当天暂无明细':'本月暂无'+(types[filter]||'明细'),'可切换日期或查看其他月份。')}
  ${Ledger.offline?'<p class="fine center">仅保存在当前浏览器，请定期导出。</p>':''}`;
 }
 function pendingSheet(){
+ pendingSelection.clear();
  const list=rows.filter(r=>!r.category);
- sheet('pending','待确认 · '+list.length+' 笔',list.length?'<p class="sub">这些账单已记入收支，点击补充用途。</p>'+grouped(list,true):blank('用途都已确认','识别不出用途的账单会留在这里'));
+ sheet('pending','待确认 · '+list.length+' 笔',list.length?
+   `<div class="between pending-controls"><p class="sub">点账单可逐笔确认</p>${btn('startPendingBatch','批量确认','chip')}</div>`+grouped(list,true)
+   :blank('用途都已确认','识别不出用途的账单会留在这里'));
+}
+function pendingBatchSheet(keepScroll=false){
+ const scroll=keepScroll?$('sheet').scrollTop:0;
+ const pending=rows.filter(r=>!r.category);
+ if(!pending.length)return pendingSheet();
+ const groups=Object.fromEntries(Object.entries(types).filter(([type])=>pending.some(r=>r.type===type)));
+ if(!groups[pendingType]){
+   pendingType=Object.keys(groups)[0];
+   pendingSelection.clear();
+ }
+ const list=pending.filter(r=>r.type===pendingType);
+ const available=new Set(list.map(r=>r.id));
+ for(const id of pendingSelection)if(!available.has(id))pendingSelection.delete(id);
+ const choice=r=>`<label class="row entry pending-choice">
+   <input type="checkbox" value="${r.id}" ${pendingSelection.has(r.id)?'checked':''}>
+   ${entryContent(r,timeText(r.time))}</label>`;
+ sheet('pendingBatch','批量确认',`
+   ${Object.keys(groups).length>1?tabs('pendingType',groups,pendingType):'<p class="sub">'+groups[pendingType]+'</p>'}
+   <div class="between pending-controls"><small id="pendingCount" aria-live="polite"></small>${btn('pendingToggleAll','全选','chip','','id="pendingToggleAll"')}</div>
+   <div id="pendingChoices">${grouped(list,true,choice)}</div>
+   <div class="actions pending-actions">${btn('pending','返回','secondary')}${btn('pickPendingCategory','选择分类','primary','','id="pickPendingCategory"')}</div>`);
+ updatePendingSelection();
+ $('sheet').scrollTop=scroll;
+}
+function updatePendingSelection(){
+ const count=pendingSelection.size;
+ $('pendingCount').textContent='已选 '+count+' 笔';
+ $('pickPendingCategory').disabled=count===0;
+ $('pickPendingCategory').textContent=count?'选择分类 · '+count+' 笔':'选择分类';
+ $('pendingToggleAll').textContent=count===$('pendingChoices').querySelectorAll('input').length?'取消全选':'全选';
+}
+function toggleAllPending(){
+ const checks=$('pendingChoices').querySelectorAll('input');
+ const select=pendingSelection.size!==checks.length;
+ pendingSelection.clear();
+ for(const input of checks){
+   input.checked=select;
+   if(select)pendingSelection.add(Number(input.value));
+ }
+ updatePendingSelection();
+}
+function pendingCategorySheet(){
+ if(!pendingSelection.size)return pendingBatchSheet();
+ sheet('pendingCategory','选择分类',`<p class="sub">为 ${pendingSelection.size} 笔${types[pendingType]}统一分类</p>
+ <div class="grid category-grid">${categoryButtons(pendingType,pendingCategory,'setPendingCategory')}</div>
+ <div class="actions pending-actions">${btn('returnPendingBatch','返回','secondary')}${btn('confirmPendingBatch','确认 '+pendingSelection.size+' 笔','primary','',pendingCategory?'':'disabled')}</div>`);
+}
+function confirmPendingBatch(){
+ if(!categoryNames(pendingType).includes(pendingCategory)||!pendingSelection.size)return;
+ const count=pendingSelection.size;
+ const updated=Ledger.confirmPending(JSON.stringify([...pendingSelection]),pendingType,pendingCategory);
+ if(updated<0)return toast('确认失败，请刷新账本后重试');
+ pendingSelection.clear();
+ pendingCategory='';
+ read();render();pendingBatchSheet();
+ toast(updated===count?'已确认 '+updated+' 笔':'已确认 '+updated+' 笔，跳过 '+(count-updated)+' 笔已变更账单');
 }
 function searchSheet(){
  sheet('search','搜索账单',`<label class="box">${icon('search')}<input id="query" placeholder="搜索全部月份的商户、分类、金额或备注"></label><div id="results"></div>`);
@@ -145,50 +242,80 @@ function calendar(m){
 function backTop(title,target,tool=''){
  return `<header class="top sub-top"><div class="line">${ico('page','prev','返回',target)}<h1>${title}</h1></div>${tool}</header>`;
 }
-function autoStatus(){
- if(!cfg.auto)return '未开启';
- if(!cfg.access)return '待授权';
- if(!cfg.connected)return '未连接';
- if(cfg.probe==='failed')return '自检未通过';
- return cfg.last?'上次识别 '+dateText(cfg.last).slice(5)+' '+timeText(cfg.last):'尚未识别交易';
+function setupIssue(){
+ if(!cfg.access)return {title:'需要通知使用权',detail:'允许青屿读取交易通知，才能自动记账。',action:btn('enable','去授权','setup-action')};
+ if(!cfg.connected)return {title:'通知连接已断开',detail:'请重新连接，或检查系统的通知使用权。',action:btn('reconnect','重新连接','setup-action')};
+ if(!Object.keys(sources).some(k=>cfg[k]))return {title:'未选择记账来源',detail:'选择微信、支付宝或其他支付渠道。',action:btn('sources','选择来源','setup-action')};
+ if(cfg.background&&cfg.restricted)return {title:'后台运行受限',detail:'通知已连接，但锁屏后可能漏记。',action:btn('background','查看设置','setup-action')};
+ if(cfg.background&&!cfg.running)return {title:'后台常驻未启动',detail:'通知已连接，请检查后台运行设置。',action:btn('background','查看设置','setup-action')};
+ return null;
+}
+function recentTime(t){
+ return (dateText(t)===dateText(Date.now())?'今天':dateText(t).slice(5).replace('-','月')+'日')+' '+timeText(t);
+}
+function captureCard(){
+ const issue=cfg.auto&&setupIssue();
+ const last=cfg.last?'上次记账 '+recentTime(cfg.last):'等待第一条交易通知';
+ const status=cfg.background&&cfg.running?'后台运行中':'通知已连接';
+ const title=issue?issue.title:'自动记账';
+ const detail=!cfg.auto?'收到支付或到账通知后，自动记录并分类。':issue?issue.detail:last;
+ const action=!cfg.auto?btn('enable','开启自动记账'+icon('next',15),'setup-action'):issue?issue.action:btn('diagnostics','排查漏记'+icon('next',15),'setup-link');
+ return `<section class="setup-card ${issue?'needs-attention':''}">
+ <div class="between"><div class="line setup-title">${issue?'<i></i>':''}${title}${cfg.auto&&!issue?'<span class="setup-state"><i></i>'+status+'</span>':''}</div>${cfg.auto?sw('auto'):''}</div>
+ <p>${detail}</p><div class="line">${action}${issue?btn('diagnostics','排查漏记','setup-link'):''}</div></section>`;
 }
 function mine(){
- return `${backTop('设置','home')}
+ const count=Object.keys(sources).filter(k=>cfg[k]).length;
+ const reminders=!cfg.prompt?'关闭':cfg.promptAll?'每笔交易':'仅待确认';
+ const bg=!cfg.background?'已关闭':!cfg.access?'待授权':cfg.restricted?'系统有限制':cfg.running?'已常驻':'未运行';
+ return `${backTop('设置','home',Ledger.offline?'':ico('help','help','使用帮助'))}
+ <div class="preferences">
+ ${Ledger.offline?'':captureCard()}
+ ${!Ledger.offline&&cfg.auto?`<section class="card compact-settings mt">
+ ${item('phone','后台运行',cfg.running&&!cfg.statusVisible?'点此允许显示常驻通知':'','background','',bg)}
+ ${item('card','记账来源','','sources','',count+' 项')}
+ ${item('bell','账单提醒','','reminders','',reminders)}</section>`:''}
+ <h3 class="pref-label">账本管理</h3>
  <section class="card compact-settings">
- ${Ledger.offline?'':item('auto','自动记账','','page','auto',autoStatus())}
- ${item('receipt','导入账单','微信、支付宝、历史账本','import')}
+ ${item('tag','分类管理','','manageCategories','',(cfg.customCategories||[]).length?'自定义 '+cfg.customCategories.length+' 项':'添加分类')}
  ${item('wallet','每月预算','','budget','',cfg.budget?'¥'+money(cfg.budget):'未设置')}
+ ${item('receipt','导入账单','','import','',Ledger.offline?'XLSX / CSV':'微信、支付宝等')}
  ${item('export','导出账单','','export','',rows.length+' 笔')}
  </section>
- <section class="card mt compact-settings">
- ${Ledger.offline?'<p class="pad sub">离线版不读取通知，也不与手机同步。请用同一浏览器打开原文件，清理浏览器数据可能丢失账本。</p>':item('lock','隐私与数据','','privacy')+item('settings','系统应用设置','','permission','app')}</section>
- <p class="fine center">青屿记账 1.4.2　·　${Ledger.offline?'浏览器本地版':'安卓本地版'}</p>`;
+ ${Ledger.offline?'<p class="fine">离线版不读取通知，也不与手机同步。请用同一浏览器打开原文件，清理浏览器数据可能丢失账本。</p>':btn('privacy',icon('lock',14)+'隐私与数据','privacy-link')}
+ <p class="version">青屿记账 1.6.0　·　${Ledger.offline?'浏览器本地版':'安卓本地版'}</p></div>`;
+}
+function enableSheet(){
+ if(cfg.access){if(!cfg.auto)toggle('auto');return}
+ sheet('access','开启自动记账',`<div class="how-to"><b>在系统里找到「青屿记账」</b><p>允许读取通知，再回到这里。青屿会自动连接并在后台运行。</p></div>
+ <p class="fine">系统授权覆盖全部通知。青屿只处理已选来源，不保存通知原文，不联网。</p>
+ <div class="actions">${btn('close','稍后','secondary')}${btn('authorize','去系统开启','primary')}</div>`);
 }
 const permissionRow=(key,title,granted)=>btn('permission',`<div class="grow"><b>${title}</b></div><span class="status ${granted?'good':''}">${granted?'已允许':'去授权'}${icon('next',16)}</span>`,'row',key);
-function automatic(){
- const desc=!cfg.auto?'根据新收到的交易通知记账':!cfg.access?'请允许青屿读取通知':!cfg.connected?'通知监听未连接':cfg.last?'上次识别于 '+dateText(cfg.last)+' '+timeText(cfg.last):'监听已连接，尚未识别到交易';
- const alerts=cfg.prompt?cfg.promptAll?'全部交易':'仅用途不明':'已关闭';
- const selected=Object.keys(sources).filter(k=>cfg[k]);
- return `${backTop('自动记账','mine',ico('help','help','帮助'))}
- <div class="enable"><div class="between"><h2 class="line">${icon('auto',21)}通知记账</h2>${sw('auto')}</div><p class="sub">${desc}</p>
- ${cfg.auto&&!cfg.access?btn('permission','允许读取通知','primary full mt','access'):''}</div>
- <section class="card mt compact-settings">
- ${item('search','检查通知','不需要付款','diagnostics')}
- ${item('card','识别来源','按商户和商品自动分类','sources','',selected.length+' 项')}
- ${item('bell','弹窗提醒','','reminders','',alerts)}</section>
- <p class="fine">若鸿蒙 7 上收不到微信或支付宝通知，可在「记一笔」粘贴账单文字，或在设置中导入账单。</p>`;
+function backgroundSheet(){
+ const state=!cfg.background?'关闭后仅靠系统转发通知，可能更容易断开。':!cfg.access?'请先允许青屿读取通知。':!cfg.running?'常驻尚未启动，请检查系统对青屿的后台限制。':!cfg.connected?'后台服务已启动，正在尝试恢复通知连接。':'离开青屿后继续接收交易通知，断开时自动重连。';
+ sheet('background','后台运行',`${line('后台常驻',state,sw('background'))}
+ ${cfg.background&&cfg.access&&!cfg.running?btn('reconnect','重新启动','primary full mt'):''}
+ ${cfg.background&&cfg.access&&!cfg.statusVisible?permissionRow('alerts','在通知栏显示运行状态',false):''}
+ <div class="how-to mt"><b>${cfg.restricted?'系统限制了后台运行':'锁屏后容易漏记？'}</b>
+ <p>点下方进入应用信息，在「电池」里允许后台运行。若有「自启动」，也请允许青屿自启动。</p>
+ ${btn('permission','打开应用信息'+icon('next',15),'setup-link','app')}</div>
+ <p class="fine">重连后会检查最近 24 小时内仍在通知栏的交易。强行停止应用后，请重新打开青屿。</p>`);
 }
 function reminderSheet(){
- sheet('reminders','弹窗提醒',`${line('用途不明时弹窗','先入账，再确认分类',sw('prompt'))}
- ${cfg.prompt?line('已分类也提醒','包括微信、支付宝收款',sw('promptAll'))+
- permissionRow('overlay','悬浮窗',cfg.overlay)+permissionRow('alerts','通知提醒',cfg.alerts)+
- '<p class="fine">部分支付页面会隐藏悬浮窗。回到青屿可确认最近一笔未分类账单。</p>'+btn('testPrompt','测试提醒','secondary full mt'):''}`);
+ const mode=!cfg.prompt?'off':cfg.promptAll?'all':'pending';
+ const options=[['pending','仅待确认','分不清用途时提醒我'],['all','每笔交易','收款和已分类的支出也提醒'],['off','关闭提醒','仍然自动记账']];
+ sheet('reminders','账单提醒',options.map(([k,title,desc])=>btn('remindMode',`<div class="grow"><b>${title}</b><small>${desc}</small></div><span class="choice">${k===mode?icon('tick',16):''}</span>`,'row option '+(k===mode?'selected':''),k,`aria-pressed="${k===mode}"`)).join('')+
+ (cfg.prompt?`<h3 class="pref-label">在其他应用中提醒</h3>
+ ${permissionRow('overlay','悬浮弹窗',cfg.overlay)}${permissionRow('alerts','通知栏提醒',cfg.alerts)}
+ ${btn('testPrompt','测试提醒','secondary full mt')}`:''));
 }
 function sourceSheet(){
- sheet('sources','识别来源',Object.entries(sources).map(([key,[name,symbol,color]])=>line(name,key==='sms'?'仅限默认短信应用':'',sw(key),`<span class="source" style="color:${color};background:${color}16">${symbol}</span>`)).join('')+
+ sheet('sources','记账来源',Object.entries(sources).map(([key,[name,symbol,color]])=>line(name,key==='sms'?'仅默认短信应用':'',sw(key),`<span class="source" style="color:${color};background:${color}16">${symbol}</span>`)).join('')+
  item('card','添加其他银行应用','','banks')+
- line('平台通知辅助分类','仅补分类，不单独记账',sw('platforms'))+
- '<p class="fine">开启后会读取美团、美团外卖、京东、淘宝、拼多多、淘宝闪购、滴滴和携程的通知。付款信息缺少商户时，尝试匹配 10 秒内同额的支付成功通知。只在本机处理。</p>');
+ '<h3 class="pref-label">可选</h3>'+
+ line('辅助分类','用美团、京东等通知补全用途',sw('platforms'))+
+ '<details class="pref-more"><summary>会读取哪些通知？</summary><p>美团、美团外卖、京东、淘宝、拼多多、淘宝闪购、滴滴和携程。仅在本机匹配 10 秒内同金额的付款成功通知，辅助分类不会单独记账。</p></details>');
 }
 function bankSheet(){
  bankList=JSON.parse(Ledger.banks()).sort((a,b)=>Number(b.on)-Number(a.on)||Number(b.bank)-Number(a.bank)||a.name.localeCompare(b.name));
@@ -214,9 +341,10 @@ function testSheet(){
  for(const id of ['testTitle','testText'])$(id).oninput=()=>{$('results').textContent=''};
 }
 function help(){
- sheet('help','自动记账',`<div class="steps"><b>能识别哪些交易？</b><p>开启通知记账并授权后，青屿会识别有金额、明确结果的人民币交易。仅在支付应用内显示的凭证无法触发记账。</p>
- <b>微信、支付宝没反应？</b><p>用「检查通知」确认青屿能否收到消息。鸿蒙原生支付通知可能无法送达安卓应用。可以在「记一笔」粘贴一笔账单文字，或导入个人对账文件。</p>
- <b>如何自动分类？</b><p>商品用途优先。只看到平台时，美团默认餐饮，京东默认购物。可点开明细修改。若缺少商户，可在「识别来源」开启平台通知辅助分类。</p></div>${btn('test','测试通知文字','secondary full')}`);
+ sheet('help','使用帮助',`<div class="steps"><b>怎样开始自动记账？</b><p>点「开启自动记账」，在系统中允许青屿读取通知。回到设置看连接状态。后台常驻默认开启，可在「后台运行」中关闭。</p>
+ <b>支付后没有记上？</b><p>点「排查漏记」查看微信或支付宝最近的通知。只有应用内凭证、没有交易通知时，请用「导入账单」或「记一笔 → 粘贴识别」。</p>
+ <b>商户怎么分类？</b><p>优先看商品用途。只有平台名时，美团归餐饮，京东归购物。可在「记账来源」开启辅助分类。</p></div>
+ ${btn('test','测试通知文字','secondary full')}`);
 }
 
 let categoryLocked=false;
@@ -236,7 +364,7 @@ function edit(r,confirm=false){
  <div class="money"><span>¥</span><input inputmode="decimal" autocomplete="off" aria-label="金额" id="amount" maxlength="12" placeholder="0.00" value="${d.cents?(d.cents/100).toFixed(2):''}">
  ${!r?btn('paste',icon('paste',16)+'粘贴识别','paste-btn'):''}</div>
  <div id="pasteBox" hidden></div>
- <div class="grid" id="categories"></div>
+ <div class="grid category-grid" id="categories"></div>
  ${d.pasted?'<p class="fine">'+(d.noTime?'未识别到时间，已填入当前时间。':'')+'核对后再保存，原文不会保留。</p>':''}
  <details class="optional" ${r&&(!d.id||d.category)?'open':''}><summary>${icon('edit',16)}<span class="grow ell">${esc(d.merchant||'更多信息')}</span><small class="ell" id="meta"></small>${icon('down',15)}</summary>
  <label class="field"><span>${d.source==='ledger'?'原分类':'商户'}</span><input id="merchant" maxlength="48" placeholder="商户或对方（选填）" value="${esc(d.merchant)}"></label>
@@ -283,10 +411,92 @@ function pasteReceipt(input,replace=false){
  };
  $('receiptText').focus();
 }
+let managedType='expense',composerScroll=0;
+function customFor(type){return (cfg.customCategories||[]).filter(c=>c.type===type)}
+function categoryNames(type){return cats[type].concat(customFor(type).map(c=>c.name))}
+function categoryButtons(type,selected,action){
+ const names=categoryNames(type);
+ // A category removed from the picker can still belong to an old transaction.
+ if(selected&&!names.includes(selected))names.push(selected);
+ const choices=names.map(name=>btn(action,badge(name,type)+'<span class="ell">'+esc(name)+'</span>',
+   name===selected?'on':'',name,`aria-pressed="${name===selected}" aria-label="${esc(name)}"`)).join('');
+ return choices+btn('addCategory','<span class="badge">'+icon('add',21)+'</span>添加','add-category',type,'aria-label="添加分类"')+
+   (selected&&[...selected].length>4?'<small class="picked-name">已选 · '+esc(selected)+'</small>':'');
+}
+function manageCategories(type='expense'){
+ managedType=type;
+ const list=customFor(type);
+ const custom=list.map(c=>line(esc(c.name),'',btn('removeCategory','移除','remove-category',c.name),badge(c.name,type))).join('');
+ sheet('manageCategories','分类管理',tabs('categoryGroup',types,type)+
+   `<div class="between"><h3>自定义分类</h3>${btn('addCategory',icon('add',16)+'添加分类','chip',type)}</div>
+   ${custom||'<p class="fine">添加后，在记一笔和批量确认时都能选用。</p>'}
+   <h3 class="pref-label">默认分类</h3><div class="grid category-grid">
+   ${cats[type].map(c=>`<div class="default-category">${badge(c,type)}${esc(c)}</div>`).join('')}</div>`);
+}
+function addCategory(type){
+ const host=$('sheet');
+ if($('categoryComposer')||!Object.prototype.hasOwnProperty.call(types,type))return;
+ // Keep the original inputs and event handlers intact under the category editor.
+ composerScroll=host.scrollTop;
+ const examples={expense:'例如 咖啡、宠物、健身',income:'例如 兼职、稿费、租金',transfer:'例如 存钱、家庭账户'};
+ host.classList.add('composing');
+ host.insertAdjacentHTML('beforeend',`<div id="categoryComposer" data-type="${type}">
+   <div class="sheetHead between"><h2>添加${types[type]}分类</h2>${closeBtn()}</div>
+   <label class="box category-name">${customBadge('tag')}<input id="customName" aria-label="分类名称" placeholder="${examples[type]}" autocomplete="off" enterkeyhint="done"></label>
+   <p class="fine" id="categoryHint" role="status">最多 12 个字</p>
+   <h3 class="pref-label">选择图标</h3><div class="grid category-icons">
+   ${Object.entries(customIcons).map(([key,[label]])=>btn('pickIcon',customBadge(key),key==='tag'?'on':'',key,
+       `aria-label="${label}" aria-pressed="${key==='tag'}"`)).join('')}</div>
+   <div class="actions">${btn('saveCategory',modal==='manageCategories'?'保存分类':'添加并选用','primary')}</div></div>`);
+ host.scrollTop=0;
+ const name=$('customName');
+ name.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();saveCategory()}};
+ name.oninput=()=>{$('categoryHint').textContent='最多 12 个字';$('categoryHint').classList.remove('red')};
+ name.focus();
+}
+function closeCategoryComposer(){
+ $('categoryComposer').remove();
+ $('sheet').classList.remove('composing');
+ $('sheet').scrollTop=composerScroll;
+}
+function pickIcon(target){
+ const prev=$('categoryComposer').querySelector('.category-icons .on');
+ prev.classList.remove('on');prev.setAttribute('aria-pressed','false');
+ target.classList.add('on');target.setAttribute('aria-pressed','true');
+ $('categoryComposer').querySelector('.category-name .badge').outerHTML=customBadge(target.dataset.arg);
+}
+function writeCategories(list){
+ if(!Ledger.saveCategories(JSON.stringify(list))){toast('未能保存分类，请重试');return false}
+ cfg.customCategories=list;
+ render();
+ return true;
+}
+function saveCategory(){
+ const type=$('categoryComposer').dataset.type;
+ const name=$('customName').value.trim();
+ const warn=message=>{$('categoryHint').textContent=message;$('categoryHint').classList.add('red')};
+ if(!name||!name.replace(/[\u200B-\u200F\u2060\uFEFF]/g,''))return warn('请输入分类名称');
+ if([...name].length>12)return warn('分类名称最多 12 个字');
+ if(name==='待确认'||categoryNames(type).some(n=>n.toLowerCase()===name.toLowerCase()))return warn('此分类已存在，请换个名称');
+ const icon=$('categoryComposer').querySelector('.category-icons .on').dataset.arg;
+ if(!writeCategories([...(cfg.customCategories||[]),{type,name,icon}]))return;
+ closeCategoryComposer();
+ if(modal==='edit'){
+   categoryLocked=true;draft.category=name;drawCategories();
+ }else if(modal==='pendingCategory'){
+   pendingCategory=name;pendingCategorySheet();
+ }else return manageCategories(type);
+ const picked=$('sheet').querySelector('.category-grid .on');
+ if(picked)picked.scrollIntoView({block:'nearest'});
+}
+function removeCategory(name){
+ sheet('removeCategory','移除「'+esc(name)+'」？',`<p class="sub">从${types[managedType]}分类中移除。已有账单和统计仍保留这个分类名称。</p>
+ <div class="actions">${btn('categoryGroup','取消','secondary',managedType)}${btn('confirmRemoveCategory','确认移除','primary danger',name)}</div>`);
+}
 function drawCategories(){
  $('typeTabs').innerHTML=tabs('type',types,draft.type);
  $('categories').dataset.kind=draft.type;
- $('categories').innerHTML=cats[draft.type].map(c=>btn('category',badge(c)+c,c===draft.category?'on':'',c)).join('');
+ $('categories').innerHTML=categoryButtons(draft.type,draft.category,'category');
 }
 function save(){
  const cents=parseMoney($('amount').value.trim());
@@ -324,12 +534,70 @@ function toggle(key,element){
  Ledger.toggle(key,!cfg[key]);cfg=JSON.parse(Ledger.settings());render();
  if(modal==='reminders')reminderSheet();
  if(modal==='sources')sourceSheet();
- if(key==='auto'&&cfg.auto&&!cfg.access){
-  sheet('access','开启通知使用权',`<p class="sub">请在系统设置中找到“青屿记账”，允许读取通知。系统授权的范围包括其他通知，应用只处理你选中的来源，不保存原文，不联网。</p>
-  <p class="fine">完成后返回这里查看连接状态，随时可在系统设置中撤销。</p><div class="actions">${btn('close','稍后','secondary')}${btn('permission','前往授权','primary','access')}</div>`);
+ if(modal==='background')backgroundSheet();
+}
+
+let openSwipeRow, swipe, skipDragClick=false;
+function setSwipeOpen(row,open){
+ row.classList.toggle('swipe-open',open);
+ const action=row.querySelector('.swipe-delete');
+ action.tabIndex=open?0:-1;
+ action.setAttribute('aria-hidden',String(!open));
+ openSwipeRow=open?row:null;
+}
+document.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary||e.button!==0)return;
+ skipDragClick=false;
+ const row=e.target.closest('.swipe-row');
+ if(openSwipeRow&&openSwipeRow!==row)setSwipeOpen(openSwipeRow,false);
+ const surface=e.target.closest('.swipe-row > .entry');
+ if(surface)swipe={row,surface,id:e.pointerId,x:e.clientX,y:e.clientY,wasOpen:row===openSwipeRow,width:row.firstElementChild.offsetWidth,dragging:false};
+});
+document.addEventListener('pointermove',e=>{
+ if(!swipe||e.pointerId!==swipe.id)return;
+ const dx=e.clientX-swipe.x,dy=e.clientY-swipe.y;
+ if(!swipe.dragging){
+   if(Math.max(Math.abs(dx),Math.abs(dy))<9)return;
+   if(Math.abs(dx)<=Math.abs(dy)*1.25||(!swipe.wasOpen&&dx>0)){swipe=null;return}
+   swipe.dragging=true;
+   swipe.row.classList.add('swipe-dragging');
+   if(swipe.surface.isConnected)swipe.surface.setPointerCapture(e.pointerId);
  }
+ const offset=(swipe.wasOpen?-swipe.width:0)+dx;
+ swipe.surface.style.transform=`translateX(${Math.max(-swipe.width,Math.min(0,offset))}px)`;
+});
+function finishSwipe(e){
+ if(!swipe||e.pointerId!==swipe.id)return;
+ const {row,surface,x,wasOpen,dragging}=swipe;
+ swipe=null;
+ if(!dragging)return;
+ row.classList.remove('swipe-dragging');
+ surface.style.removeProperty('transform');
+ skipDragClick=true;
+ if(!row.isConnected)return;
+ const dx=e.clientX-x;
+ const open=e.type==='pointercancel'?wasOpen:wasOpen?dx<34:dx<=-34;
+ setSwipeOpen(row,open);
+}
+document.addEventListener('pointerup',finishSwipe);
+document.addEventListener('pointercancel',finishSwipe);
+document.addEventListener('change',e=>{
+ if(modal!=='pendingBatch'||!e.target.matches('#pendingChoices input'))return;
+ const id=Number(e.target.value);
+ if(e.target.checked)pendingSelection.add(id);
+ else pendingSelection.delete(id);
+ updatePendingSelection();
+});
+function deleteSheet(id,fromEdit){
+ const r=rows.find(r=>r.id===id);
+ if(!r)return toast('账单已不存在');
+ if(openSwipeRow)setSwipeOpen(openSwipeRow,false);
+ const info=[entryTitle(r),r.merchant!==r.category?r.merchant:'',signed(r)+money(r.cents)].filter(Boolean).join(' · ');
+ sheet('delete','删除这笔账单？',`<p class="sub">${esc(info)}</p><p class="fine">删除后无法恢复，收支统计将同步更新。</p>
+ <div class="actions">${btn(fromEdit?'edit':'close','取消','secondary',id)}${btn('remove','确认删除','primary danger',id)}</div>`);
 }
 document.addEventListener('click',e=>{
+ if(skipDragClick&&e.detail>0){skipDragClick=false;return}
  if(e.target===$('layer'))return closeSheet();
  const target=e.target.closest('button[data-action]');
  if(!target)return;
@@ -343,18 +611,44 @@ document.addEventListener('click',e=>{
  case 'filter':filter=k;render();break;
  case 'new':edit();break;
  case 'paste':pasteReceipt();break;
+ case 'enable':enableSheet();break;
+ case 'authorize':closeSheet();if(!cfg.auto)toggle('auto');Ledger.permission('access');break;
+ case 'reconnect':Ledger.reconnect();toast('正在尝试重新连接');break;
+ case 'background':backgroundSheet();break;
+ case 'remindMode':
+   Ledger.toggle('promptAll',k==='all');Ledger.toggle('prompt',k!=='off');
+   cfg=JSON.parse(Ledger.settings());render();reminderSheet();break;
  case 'sources':sourceSheet();break;
  case 'reminders':reminderSheet();break;
  case 'probe':Ledger.probe();refreshDiagnostics();break;
- case 'edit':edit(rows.find(r=>r.id===+k));break;
+ case 'edit':
+   if(openSwipeRow&&openSwipeRow.contains(target)){setSwipeOpen(openSwipeRow,false);break}
+   {const r=rows.find(r=>r.id===+k);if(r)edit(r);else toast('账单已不存在')}break;
  case 'type':if(draft.type!==k){draft.type=k;draft.category='';categoryLocked=false;drawCategories();suggestCategory()}break;
  case 'category':categoryLocked=true;draft.category=k;drawCategories();break;
+ case 'manageCategories':manageCategories();break;
+ case 'categoryGroup':manageCategories(k);break;
+ case 'addCategory':addCategory(k);break;
+ case 'pickIcon':pickIcon(target);break;
+ case 'saveCategory':saveCategory();break;
+ case 'removeCategory':removeCategory(k);break;
+ case 'confirmRemoveCategory':
+   if(writeCategories(cfg.customCategories.filter(c=>c.type!==managedType||c.name!==k)))manageCategories(managedType);
+   break;
  case 'save':save();break;
- case 'delete':
-    sheet('delete','删除这笔账单？',`<p class="sub">删除后无法恢复，收支统计将同步更新。</p><div class="actions">${btn('edit','取消','secondary',k)}${btn('remove','确认删除','primary',k)}</div>`);break;
+ case 'delete':case 'swipeDelete':deleteSheet(+k,a==='delete');break;
  case 'remove':if(Ledger.remove(+k)){closeSheet();appRefresh();toast('已删除')}else toast('删除失败');break;
  case 'search':searchSheet();break;
  case 'pending':pendingSheet();break;
+ case 'startPendingBatch':
+   pendingType='';pendingCategory='';pendingSelection.clear();pendingBatchSheet();break;
+ case 'pendingType':
+   pendingType=k;pendingSelection.clear();pendingBatchSheet();break;
+ case 'pendingToggleAll':toggleAllPending();break;
+ case 'pickPendingCategory':pendingCategory='';pendingCategorySheet();break;
+ case 'setPendingCategory':pendingCategory=k;pendingCategorySheet();break;
+ case 'returnPendingBatch':pendingBatchSheet();break;
+ case 'confirmPendingBatch':confirmPendingBatch();break;
  case 'month':pickMonth(+month.slice(0,4));break;
  case 'year':pickMonth(Math.max(1970,Math.min(9999,year+Number(k))));break;
  case 'selectMonth':month=k;day='';closeSheet();render();break;
@@ -365,7 +659,7 @@ document.addEventListener('click',e=>{
  case 'stat':case 'breakdown':case 'period':case 'reportStep':case 'reportPick':case 'reportJump':
  case 'reportHelp':case 'reportCompare':case 'reportDetails':case 'reportMonth':case 'reportRows':
    reportAction(a,k);break;
- case 'permission':if(!['diagnostics','reminders'].includes(modal))closeSheet();Ledger.permission(k);break;
+ case 'permission':if(!['diagnostics','reminders','background'].includes(modal))closeSheet();Ledger.permission(k);break;
  case 'budget':budgetSheet();break;
  case 'resetBudget':case 'saveBudget':{
     const b=a==='resetBudget'?0:parseMoney($('amount').value.trim());
