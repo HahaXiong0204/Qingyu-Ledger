@@ -11,7 +11,7 @@ const capture=(name,caption)=>{
 function gallery(items){return '<div class="gallery">'+items.map(pair=>capture(...pair)).join('')+'</div>'}
 const html=`<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>青屿记账 1.4.1 · 使用指南</title>
+<title>青屿记账 1.4.2 · 使用指南</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f8f7;color:#173c35;font:16px/1.76 system-ui,"Microsoft YaHei",sans-serif}
 main{max-width:1010px;margin:auto;padding:38px 5%}header{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:14px}
@@ -23,11 +23,11 @@ figcaption{text-align:center;font-size:14px;color:#4b6c64;padding-top:9px}p{marg
 footer{border-top:1px solid #d7e6e1;padding-top:15px;margin-top:18px}details{padding:13px 0;border-top:1px solid #d7e6e1}summary{font-weight:600;color:#087565;cursor:pointer}
 @media(max-width:640px){main{padding:18px 17px}h1{font-size:25px}.gallery{display:flex;overflow-x:auto;gap:15px;scroll-snap-type:x mandatory}.gallery figure{width:68vw;flex:none;scroll-snap-align:start}header a{font-size:14px;padding:8px 14px}}
 </style>
-<main><header><div><h1>青屿记账 1.4.1</h1><small>明细　·　记一笔　·　总结</small></div><a href="Qingyu-1.4.1.apk" download>下载安卓安装包</a></header>
+<main><header><div><h1>青屿记账 1.4.2</h1><small>明细　·　记一笔　·　总结</small></div><a href="Qingyu-1.4.2.apk" download>下载安卓安装包</a></header>
 <div class="note"><b>保留原账本</b>　请直接覆盖安装，切勿先卸载。安装后点首页右上角的齿轮进入设置。</div>
 <h2>把原来的账本导入青屿</h2>
 <p>打开<b>设置 → 导入账单 → 选择账单文件</b>，选择原来的 XLSX 或 CSV 文件。支持微信、支付宝个人对账单，以及包含「账单日期、分类筛选、记账分类、收支类型、备注、金额」六列的历史账本。</p>
-<p>历史账本保留日期和备注，用原记账分类作标题，按青屿的大类汇总。例如「早午晚餐」会归到餐饮。按原表的收入、支出统计，标为支出的转账和还款也计入支出。0 元记录会跳过。</p>
+<p>历史账本保留日期和备注。标题显示青屿的分类，原记账分类在下一行。例如「早午晚餐」归到餐饮。按原表的收入、支出统计，标为支出的转账和还款也计入支出。0 元记录会跳过。</p>
 <p>先检查合计和「疑似重复」，再点<b>确认补记</b>。已导入的相同记录自动跳过。下图是模拟数据。</p>
 ${gallery([['ledgerPick','选择原文件'],['ledgerPreview','核对后再补记'],['ledgerNone','重复选择同一份文件']])}
 <h2>付款后自动分类</h2>
@@ -49,7 +49,7 @@ ${gallery([['liteFinalHome','首页右上角是设置'],['liteEntry','只填金�
 ${gallery([['liteReminders','提醒设置'],['liteClassify','确认用途'],['liteFinalMonth','周、月、年和周年总结']])}</details>
 <details><summary>查看总结和导出</summary><p>在「总结」可看周报、月报、年报和记账周年。周年从第一笔收入或支出开始。点日期切换周期，点趋势或分类查看明细。<a href="收支总结体验.html">试用示例报告</a></p>
 <p>可在设置中导出明文 CSV 供查阅，暂不支持从此 CSV 恢复。请保管好文件。<a href="青屿离线账本.html">浏览器离线版</a>和安卓应用各自保存数据，不会同步，浏览器不读取通知。</p></details>
-<footer>页面截图均为模拟账单。安卓应用在本机处理，不联网。仅在主动点「粘贴识别」时读取剪贴板文字。<a href="https://consumer.huawei.com/cn/support/content/zh-cn15773780/">华为微信通知排查</a></footer></main></html>`;
+<footer>页面截图使用旧版界面和模拟账单。安卓应用在本机处理，不联网。仅在主动点「粘贴识别」时读取剪贴板文字。<a href="https://consumer.huawei.com/cn/support/content/zh-cn15773780/">华为微信通知排查</a></footer></main></html>`;
 for(const [,file] of html.matchAll(/href="([^"]+)"/g))if(!file.startsWith('https:')&&!fs.existsSync(path.join(output,file)))throw new Error('Missing '+file);
 fs.writeFileSync(path.join(output,'使用指南.html'),html);
 console.log('Guide generated. Local links checked.');

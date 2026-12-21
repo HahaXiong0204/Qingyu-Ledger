@@ -69,9 +69,13 @@ async function run(endpoint){
    await upload();
    const selected=await evalPage('document.querySelectorAll("#reviewList input:checked").length');
    assert.ok(selected>0);
+   assert.equal(await evalPage('document.querySelector("#reviewList b").textContent'),'餐饮');
+   assert.match(await evalPage('document.querySelector("#reviewList small").textContent'),/微信支付 · 青屿&咖啡$/);
    await click('commitBill');
    const rows=await evalPage('Ledger.rows()');
    assert.equal(JSON.parse(rows).length,selected);
+   assert.equal(await evalPage('document.querySelector("#page .entry b").textContent'),'餐饮');
+   assert.equal(await evalPage('document.querySelector("#page .entry small").textContent'),'12:36 · 微信支付 · 青屿&咖啡');
    console.log('saved:',selected);
    await evalPage('window.__preReload=true');
    await send('Page.reload',{ignoreCache:true});
@@ -81,8 +85,16 @@ async function run(endpoint){
    await upload();
    assert.ok(await evalPage('document.querySelector("#sheet").innerText.includes("没有新账单")'));
    assert.equal(await evalPage('Ledger.rows()'),rows);
+   await evalPage('closeSheet();setPage("home");searchSheet();$("query").value="青屿&咖啡";$("query").oninput()');
+   assert.equal(await evalPage('document.querySelector("#results .entry b").textContent'),'餐饮');
+   await evalPage('closeSheet();setPage("stats");navigateReport("month",JSON.parse(Ledger.rows())[0].time)');
+   assert.equal(await evalPage('document.querySelector(".report-block .entry b").textContent'),'餐饮');
+   assert.match(await evalPage('document.querySelector(".report-block .entry small").textContent'),/微信支付 · 青屿&咖啡$/);
+   await evalPage('Ledger.save(JSON.stringify({type:"expense",cents:600,time:Date.now(),merchant:"禾",channel:"微信支付"}));appRefresh();pendingSheet()');
+   assert.equal(await evalPage('document.querySelector("#sheet .entry .tag").textContent'),'待确认');
+   assert.match(await evalPage('document.querySelector("#sheet .entry small").textContent'),/微信支付 · 禾$/);
    assert.equal(exceptions.length,0);
-   console.log('PASS repeated XLSX import skipped; no exceptions or console errors');
+   console.log('PASS displayed categories and merchant details; repeated XLSX import skipped');
  } finally {
    await send('Browser.close',{},null);
    socket.close();

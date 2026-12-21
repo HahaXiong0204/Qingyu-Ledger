@@ -65,10 +65,13 @@ function render(){
    +btn('new',icon('add',20)+'记一笔','quick-add')
    +btn('page',icon('chart',22)+'总结','navbtn '+(page==='stats'?'on':''),'stats');
 }
-function entry(r){
- const name=r.merchant||r.category||types[r.type],title=esc(name);
- const sub=[timeText(r.time),r.channel,r.category&&r.category!==name?r.category:'',r.note].filter(Boolean).join(' · ');
- return btn('edit',`${badge(r.category)}<div class="grow"><b class="ell">${title}${!r.category?'<span class="tag">待确认</span>':''}</b><small class="ell">${esc(sub)}</small></div><span class="amt ${r.type}">${signed(r)}${money(r.cents)}</span>`,'row entry',r.id);
+function entryTitle(r){return r.category||types[r.type]}
+function entryDetails(r,when){
+ const merchant=r.source==='ledger'&&r.merchant===r.category?'':r.merchant;
+ return [when,r.channel,merchant,r.note].filter(Boolean).join(' · ');
+}
+function entry(r,when=timeText(r.time)){
+ return btn('edit',`${badge(r.category)}<div class="grow"><b class="ell">${esc(entryTitle(r))}${!r.category?'<span class="tag">待确认</span>':''}</b><small class="ell">${esc(entryDetails(r,when))}</small></div><span class="amt ${r.type}">${signed(r)}${money(r.cents)}</span>`,'row entry',r.id);
 }
 function grouped(list,full=false){
  const groups={};
@@ -77,7 +80,7 @@ function grouped(list,full=false){
    const spend=sum(rs,'expense'),inc=sum(rs,'income');
    const summary=[spend?'支 '+money(spend):'',inc?'收 '+money(inc):''].filter(Boolean).join('　');
    const label=(full?d.slice(0,5):'')+d.slice(5).replace('-','月')+'日';
-   return `<div class="between group"><span><strong>${dayName(d)}</strong>${label}</span><span>${summary}</span></div><div class="card">${rs.map(entry).join('')}</div>`;
+   return `<div class="between group"><span><strong>${dayName(d)}</strong>${label}</span><span>${summary}</span></div><div class="card">${rs.map(r=>entry(r)).join('')}</div>`;
  }).join('');
 }
 function blank(title,sub,action=''){
@@ -159,7 +162,7 @@ function mine(){
  </section>
  <section class="card mt compact-settings">
  ${Ledger.offline?'<p class="pad sub">离线版不读取通知，也不与手机同步。请用同一浏览器打开原文件，清理浏览器数据可能丢失账本。</p>':item('lock','隐私与数据','','privacy')+item('settings','系统应用设置','','permission','app')}</section>
- <p class="fine center">青屿记账 1.4.1　·　${Ledger.offline?'浏览器本地版':'安卓本地版'}</p>`;
+ <p class="fine center">青屿记账 1.4.2　·　${Ledger.offline?'浏览器本地版':'安卓本地版'}</p>`;
 }
 const permissionRow=(key,title,granted)=>btn('permission',`<div class="grow"><b>${title}</b></div><span class="status ${granted?'good':''}">${granted?'已允许':'去授权'}${icon('next',16)}</span>`,'row',key);
 function automatic(){

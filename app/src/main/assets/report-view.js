@@ -144,7 +144,7 @@ function categories(){
  <div class="donut" style="background:conic-gradient(${stops})"><div><small>${types[statType]}合计</small><h2 ${moneyStyle(money(total),17,10)}>${money(total)}</h2></div></div>
  ${data.map(([name,v],i)=>btn('breakdown',`<i class="r-dot" style="background:${reportColors[i%reportColors.length]}"></i><b class="grow">${esc(name)}</b><small>${(v/total*100).toFixed(1)}%</small><b>${money(v)}</b>${icon('next',14)}`,'row',name)).join('')}</section>
  <section class="card report-block"><h2>大额${types[statType]}</h2>
- ${major.map(r=>btn('edit',`${badge(r.category)}<div class="grow"><b class="ell">${esc(r.merchant||r.category||'待确认')}</b><small class="ell">${dateText(r.time)} · ${esc(r.channel)}</small></div><b class="${r.type}">${signed(r)}${money(r.cents)}</b>`,'row',r.id)).join('')}</section>`;
+ ${major.map(r=>entry(r,dateText(r.time))).join('')}</section>`;
 }
 function budgetBlock(){
  const budget=cfg.budget,spend=report.expense;

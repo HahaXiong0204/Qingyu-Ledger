@@ -97,8 +97,8 @@ function drawBillReview(){
  <div id="reviewList">${list.slice(reviewPage*reviewSize,(reviewPage+1)*reviewSize).map((item,i)=>{
     const r=item.row,m=item.match;
     return `<label class="bill-check"><input type="checkbox" value="${reviewPage*reviewSize+i}" ${item.on?'checked':''}>
-    <div class="grow"><div class="between"><b class="ell">${esc(r.merchant||r.category||types[r.type])}</b><strong class="${r.type}">${signed(r)}${money(r.cents)}</strong></div>
-    <small class="ell">${dateText(r.time)} ${timeText(r.time)} · ${esc(r.category||'待确认')}${history&&r.note?' · '+esc(r.note):''}</small>
+    <div class="grow"><div class="between"><b class="ell">${esc(entryTitle(r))}${!r.category?'<span class="tag">待确认</span>':''}</b><strong class="${r.type}">${signed(r)}${money(r.cents)}</strong></div>
+    <small class="ell">${esc(entryDetails(r,dateText(r.time)+' '+timeText(r.time)))}</small>
     ${m?`<div class="possible">账本已有　${dateText(m.time)} ${timeText(m.time)} · ${esc(m.channel)} · ${esc(m.merchant||m.category||types[m.type])}</div>`:''}</div></label>`;
  }).join('')||'<p class="fine">这一组没有记录</p>'}</div>
  ${pages>1?`<div class="between">${btn('reviewPage','上一页','chip',-1,reviewPage===0?'disabled':'')}${reviewPage+1} / ${pages}${btn('reviewPage','下一页','chip',1,reviewPage===pages-1?'disabled':'')}</div>`:''}
